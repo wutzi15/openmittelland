@@ -145,7 +145,7 @@ impl Game {
                         (false, None) => Action::Nothing,
                     };
                     // live A/B capture: rows left-aligned in a 600-wide window at x 20
-                    let label = if save && self.save_edit == Some(k) { self.child_name.clone() } else { label.unwrap_or(b"^ Leer _".to_vec()) };
+                    let label = if save && self.save_edit == Some(k) { self.entry.buf.clone() } else { label.unwrap_or(b"^ Leer _".to_vec()) };
                     // the row is clickable across the window (live A/B: the hover lights it with the pointer far right)
                     let mut label = label;
                     let pad = (90usize).saturating_sub(label.len());
@@ -1116,7 +1116,7 @@ impl Game {
                 // ("$16H$C... Welchen Namen soll das Kind tragen?$Z%m$N") on line 16; the name is typed, Enter confirms
                 let said = self.cradles.iter().find(|c| c.slot == slot).map(|c| c.said.clone()).unwrap_or_default();
                 let head = assets.text(0xBAA4C);
-                let mut label = self.child_name.clone();
+                let mut label = self.entry.buf.clone();
                 label.push(b'$'); // the caret: glyph 0x24, a solid wedge (rules-42 §3; items print `$` literally)
                 f.raw(&said);
                 f.raw(&head.iter().copied().take_while(|&b| b != b'%').collect::<Vec<_>>());

@@ -817,6 +817,7 @@ impl Game {
                 let sex = assets.text_table((0xB7124, 2)).get(usize::from(*female)).cloned().unwrap_or_default();
                 let text = subst_seq(&subst(&assets.text_table((0xB711C, 2))[g as usize], b"%1N1", &t(&self.pref(*parent, 1, 1))), b"%s", &[sex]);
                 self.cradles.push(Cradle { slot: *slot, said: [speech(226_900 + 2 * g + u32::from(*female)), text].concat(), cry: *cry });
+                self.entry.max = 20;
                 self.open(assets, Menu::Naming(*slot));
             }
             // church wedding (rules-15 §7.1): portal, priest, vows and the feast verdict came with the questions
