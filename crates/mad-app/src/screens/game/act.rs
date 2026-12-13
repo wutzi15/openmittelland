@@ -5,10 +5,16 @@ use super::*;
 impl Game {
     /// A yes/no dialog from an EXE string at a documented rectangle.
     /// Ours (pref `sell_all`): the Ja/Nein question before `Action::SellAll`.
-    pub(super) fn sell_all_ask(assets: &Assets) -> Action {
+    pub(super) fn sell_all_ask(&self, assets: &Assets) -> Action {
         let p = assets.prefs.borrow();
-        let s = [&b"$C"[..], &t(p.tr("Die Vorräte aller Niederlassungen vor Ort verkaufen?", "Sell the stock of every branch locally?")), b"$N$N%m  %m"].concat();
-        Action::YesNo(s, [140, 160, 360, 160], Box::new(Action::SellAll))
+        let mut q = p.tr("Die Vorräte aller Niederlassungen vor Ort verkaufen?", "Sell the stock of every branch locally?").to_string();
+        // ours (house rule `slippage`): what the sales fetch now, next to the list prices
+        if let (true, Some(h)) = (self.st.house.slippage, self.me()) {
+            let (rev, list) = self.st.props_of(h, mad_sim::state::KIND_BRANCH).map(|b| self.sale_quote(b, None)).fold((0, 0), |a, q| (a.0 + q.0, a.1 + q.1));
+            q += &format!(" {} {} Taler ({} {}).", p.tr("Erlös:", "Revenue:"), dotted(rev), p.tr("Listenpreis", "list price"), dotted(list));
+        }
+        let s = [&b"$C"[..], &t(&q), b"$N$N%m  %m"].concat();
+        Action::YesNo(s, [120, 140, 400, 200], Box::new(Action::SellAll))
     }
 
     /// Ours (pref `sell_all`): one `SellStock` (all goods) per branch, in slot order, exactly what the empty-warehouse
@@ -95,6 +101,46 @@ impl Game {
         Some([&b"$C"[..], &t(p.tr(de, en)), b"$N$N%m  %m"].concat())
     }
 
+    /// Ours (pref `cost_guard`): the Ja/Nein question before a purchase that leaves the cash below 0: residence,
+    /// storage and transporter purchases, a courtship gift, the castle offer. The price is what the command takes on
+    /// a copy of the state (its draws go with the copy), or the price the sim asked.
+    pub(super) fn cost_guard(&self, assets: &Assets, a: &Action) -> Option<Vec<u8>> {
+        let p = assets.prefs.borrow();
+        if !p.cost_guard {
+            return None;
+        }
+        let h = self.me()?;
+        let mut copy = self.st.clone();
+        let cash = match a {
+            Action::Sim(cmd @ (Command::BuyResidence { .. } | Command::BuildResidence { .. } | Command::ExtendResidence { .. } | Command::RenovateResidence { .. } | Command::BuyStorage { .. } | Command::BuildTransporters { .. } | Command::RepairTransporters { .. }), _) => {
+                copy.apply(cmd.clone(), &mut mad_sim::Auto);
+                self.st.persons[h].cash()
+            }
+            Action::Answer(v) => {
+                let price = match self.pending.as_ref().map(|p| &p.ask) {
+                    Some(Ask::BuyCastle { price, .. }) if *v == 0 => *price,
+                    Some(Ask::Gift { prices, .. }) if (*v as usize) < 3 => prices[*v as usize],
+                    _ => return None,
+                };
+                // a turn-end question: the cash after the bill, as the banner shows it
+                let cash = self.turn_end.pending_cash.unwrap_or(self.st.persons[h].cash());
+                copy.persons[h].set_cash_raw(cash.saturating_sub(price));
+                cash
+            }
+            _ => return None,
+        };
+        let left = copy.persons[h].cash();
+        if left >= 0 || left >= cash {
+            return None;
+        }
+        let mut q = format!("{} {} {}", p.tr("Nach dem Kauf sind", "After the purchase the cash is"), dotted(left), p.tr("Taler in der Kasse.", "Taler."));
+        if copy.debt_outlook(h).is_some() {
+            q += p.tr(" Am Jahresende droht dann eine Pfändung.", " A seizure then threatens at the year's end.");
+        }
+        q += p.tr(" Trotzdem kaufen?", " Buy anyway?");
+        Some([&b"$C"[..], &t(&q), b"$N$N%m  %m"].concat())
+    }
+
     pub(super) fn act(&mut self, a: Action, ctx: &mut Ctx) -> Next {
         // ours (pref `confirmations`): the question sits over the window the action came from; Ja runs the action
         // as if clicked there, Nein closes the question only
@@ -104,6 +150,10 @@ impl Game {
         }
         if let Some(q) = self.safety(ctx.assets, &a) {
             self.popups.push_front(Self::yes_no(ctx.assets, q, [140, 160, 360, 160], Action::Sure(Box::new(a))));
+            return Next::Stay;
+        }
+        if let Some(q) = self.cost_guard(ctx.assets, &a) {
+            self.popups.push_front(Self::yes_no(ctx.assets, q, [100, 140, 440, 200], Action::Sure(Box::new(a))));
             return Next::Stay;
         }
         self.act_now(a, ctx)
@@ -441,7 +491,14 @@ impl Game {
                             Pref::Confirmations => p.confirmations ^= true,
                             Pref::OfficeInfo => p.office_info ^= true,
                             Pref::SkipTrial => p.skip_trial ^= true,
-                Pref::ContestNames => p.contest_names ^= true,
+                            Pref::ContestNames => p.contest_names ^= true,
+                            Pref::AutoHeir => p.auto_heir ^= true,
+                            Pref::Slippage => p.slippage ^= true,
+                            Pref::RivalTraders => p.rival_traders ^= true,
+                            Pref::LateSinks => p.late_sinks ^= true,
+                            Pref::CostGuard => p.cost_guard ^= true,
+                            Pref::LoanSummary => p.loan_summary ^= true,
+                            Pref::ReportHeader => p.report_header ^= true,
                             Pref::SkipLot => p.skip_lot ^= true,
                         }
                         self.st.house = p.house();

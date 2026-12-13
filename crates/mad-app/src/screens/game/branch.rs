@@ -324,8 +324,57 @@ impl Game {
         ((0..GOODS).map(|g| pr.stock(g) as u32).sum::<u32>() * 100 / cap) as i32
     }
 
+    /// Ours (house rule `slippage`): (revenue, revenue at list price) of selling good `g` of branch `b` in its city
+    /// now, all of its stock; `None`: every good (the warehouse icon).
+    pub(super) fn sale_quote(&self, b: usize, g: Option<usize>) -> (u32, u32) {
+        let pr = &self.st.props[b];
+        let (c, bonus) = (pr.loc() as usize, self.st.sale_bonus(pr.owner() as usize));
+        if c >= CITIES {
+            return (0, 0);
+        }
+        let one = |g: usize| (self.st.sale_revenue(c, g, pr.stock(g) as u32, bonus), pr.stock(g) as u32 * (self.st.cities[c].price(g) as u32 + bonus));
+        g.map_or_else(|| (0..GOODS).map(one).fold((0, 0), |a, q| (a.0 + q.0, a.1 + q.1)), one)
+    }
+
+    /// Ours (house rule `slippage`): the quote line for what the pointer rests on: a good's icon (all of it), its
+    /// number (one unit), the warehouse (everything), or a sell order's row (its quantity in its market, as of now).
+    pub(super) fn hover_quote(&self, assets: &Assets, b: usize, mouse: (i32, i32)) -> Option<String> {
+        if !self.st.house.slippage {
+            return None;
+        }
+        let pr = &self.st.props[b];
+        let bonus = self.st.sale_bonus(pr.owner() as usize);
+        let (row, house) = self.goods_row(b);
+        let (rev, list) = if hit(house, mouse) {
+            self.sale_quote(b, None)
+        } else if let Some(&(g, icon, _)) = row.iter().find(|r| hit(r.1, mouse) || hit(r.2, mouse)) {
+            if hit(icon, mouse) {
+                self.sale_quote(b, Some(g as usize))
+            } else {
+                let c = pr.loc() as usize;
+                let q = pr.stock(g as usize).min(1) as u32;
+                (self.st.sale_revenue(c, g as usize, q, bonus), q * (self.st.cities[c].price(g as usize) as u32 + bonus))
+            }
+        } else {
+            let (w, acts) = self.branch_window(assets, b, &[]);
+            let Action::Step(Field::Order(_, k, _), _) = acts.get(w.item_at(mouse)?)? else { return None };
+            let o = pr.order(*k as usize);
+            let (c, g, q) = (o[6] as usize, o[3] as usize % GOODS, u16::from_le_bytes([o[1], o[2]]) as u32);
+            if !matches!(o[0], 2 | 3) || c >= CITIES {
+                return None;
+            }
+            (self.st.sale_revenue(c, g, q, bonus), q * (self.st.cities[c].price(g) as u32 + bonus))
+        };
+        if list == 0 {
+            return None;
+        }
+        let p = assets.prefs.borrow();
+        Some(format!("{}: {} ({} {})", p.tr("Erlös", "Revenue"), super::dotted(rev), p.tr("Liste", "list"), super::dotted(list)))
+    }
+
     /// `help`: ours, the production help's opener between the two bottom numbers (`prefs.production_help`).
-    fn branch_form(&self, b: usize, help: bool) -> Form {
+    /// `red`: ours (`prefs.cost_guard`), the costs highlighted. `quote`: ours (`hover_quote`), in place of the Auslastung.
+    fn branch_form(&self, b: usize, help: bool, red: bool, quote: Option<&str>) -> Form {
         let mut f = Form::new(b"$C");
         for k in 0..ROWS {
             if !matches!(self.st.props[b].order(k as usize)[0], 0 | 1) {
@@ -334,16 +383,25 @@ impl Game {
             self.order_line(&mut f, b, k);
             f.raw(b"$N");
         }
-        f.raw(b"$Z$L").txt(&format!("Auslastung: {}%", self.utilisation(b)));
+        f.raw(b"$Z$L").txt(&quote.map_or_else(|| format!("Auslastung: {}%", self.utilisation(b)), str::to_string));
         if help {
             f.raw(b"$E$C").item(t("Hilfe (H)"), Action::Open(Menu::ProdHelp(b)));
         }
-        f.raw(b"$E$R").txt(&format!("Kosten: {} Taler", self.order_cost(b))).raw(b"$N");
+        let hl: &[u8] = if red { b"$h" } else { b"" };
+        f.raw(b"$E$R").raw(hl).txt(&format!("Kosten: {} Taler", self.order_cost(b))).raw(hl).raw(b"$N");
         f
     }
 
     pub(super) fn branch_window(&self, assets: &Assets, b: usize, lit: &[usize]) -> (Window, Vec<super::Action>) {
-        let f = self.branch_form(b, assets.prefs.borrow().production_help);
+        self.branch_window_with(assets, b, lit, None)
+    }
+
+    fn branch_window_with(&self, assets: &Assets, b: usize, lit: &[usize], quote: Option<&str>) -> (Window, Vec<super::Action>) {
+        let p = assets.prefs.borrow();
+        // ours (`prefs.cost_guard`): red when the confirmed orders of all branches cost more than the cash
+        let h = self.st.props[b].owner() as usize;
+        let red = p.cost_guard && h < self.st.persons.len() && self.st.props_of(h, mad_sim::state::KIND_BRANCH).map(|b| self.order_cost(b)).sum::<i32>() > self.st.persons[h].cash();
+        let f = self.branch_form(b, p.production_help, red, quote);
         let refs: Vec<&[u8]> = f.items.iter().map(Vec::as_slice).collect();
         (Window::new(assets, RECT, &f.src, &refs, &[], lit).with_text_dy(6), f.acts)
     }
@@ -407,10 +465,10 @@ impl Game {
             Some(Action::Step(f, _)) => acts.iter().enumerate().filter(|(_, a)| matches!(a, Action::Step(g, _) if g == f)).map(|(k, _)| k).collect(),
             _ => w.item_at(mouse).into_iter().collect(),
         };
-        let w = self.branch_window(assets, b, &hover).0;
+        let w = self.branch_window_with(assets, b, &hover, self.hover_quote(assets, b, mouse).as_deref()).0;
         w.draw(frame, assets);
         // the escort icons (`%J` 0x1B6) of kinds 3 and 5, at their reserved items
-        for (k, _) in self.branch_form(b, assets.prefs.borrow().production_help).items.iter().enumerate().filter(|(_, it)| it.as_slice() == ESCORT_ITEM) {
+        for (k, _) in self.branch_form(b, assets.prefs.borrow().production_help, false, None).items.iter().enumerate().filter(|(_, it)| it.as_slice() == ESCORT_ITEM) {
             let r = w.item_rect(k);
             frame.blit(&assets.icon(ESCORT_ICON)[0], r.x, r.y + ESCORT_DY);
         }

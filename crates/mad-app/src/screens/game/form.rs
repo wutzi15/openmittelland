@@ -213,6 +213,13 @@ pub(super) enum Pref {
     SkipTrial,
     SkipLot,
     ContestNames,
+    AutoHeir,
+    Slippage,
+    RivalTraders,
+    LateSinks,
+    CostGuard,
+    LoanSummary,
+    ReportHeader,
 }
 
 #[derive(Clone, Debug)]

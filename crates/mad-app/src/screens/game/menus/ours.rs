@@ -125,7 +125,8 @@ impl Game {
             Menu::Prices => {
                 // ours (`prefs.price_table`): every good in every city; the highest price of a good in gold, the lowest in red
                 let pr = assets.prefs.borrow().clone();
-                f.raw(b"$Z$C^ ").txt(pr.tr("Preise", "Prices")).raw(b" _$Z$L");
+                // no half lines around the title: the fifteen goods and the legend fill the window
+                f.raw(b"$C^ ").txt(pr.tr("Preise", "Prices")).raw(b" _$N$L");
                 let col = |k: usize| format!("$E$|${}]$R", 470 - 50 * k);
                 for c in 0..CITIES {
                     f.raw(col(c).as_bytes()).txt(&self.loc(c as u8).chars().take(3).collect::<String>());
@@ -148,7 +149,8 @@ impl Game {
                     }
                     f.raw(b"$E$|$N");
                 }
-                self.popups.push_back(f.popup_at([10, 10, 620, 460]).with_menu(m));
+                f.raw(b"$C$g").txt(pr.tr("Gold", "Gold")).raw(b"$t").txt(pr.tr(": höchster Preis der Ware,  ", ": a good's highest price,  ")).raw(b"$h").txt(pr.tr("Rot", "Red")).raw(b"$h").txt(pr.tr(": niedrigster", ": its lowest"));
+                self.popups.push_back(f.popup_at([10, 4, 620, 472]).with_menu(m));
             }
             Menu::Keys => {
                 // ours (`prefs.shortcuts`): the key list, key ?

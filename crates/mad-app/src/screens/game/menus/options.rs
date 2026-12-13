@@ -69,7 +69,7 @@ impl Game {
                 return None;
             }
             Menu::Extras(page) => {
-                // ours: the modern options on two pages, 0 display and comfort, 1 helpers and house rules
+                // ours: the modern options on three pages, 0 display and comfort, 1 helpers, 2 house rules
                 use super::super::Pref::*;
                 let p = assets.prefs.borrow().clone();
                 let tr = |de: &'static str, en: &'static str| p.tr(de, en).to_string();
@@ -88,23 +88,35 @@ impl Game {
                         (tr("Szenen überspringen:", "Skip scenes:"), on(p.skip_trial), SkipTrial),
                         (tr("Posten überspringen:", "Skip auction lot:"), on(p.skip_lot), SkipLot),
                     ]
-                } else {
+                } else if page == 1 {
                     vec![
                         (tr("Schuldenwarnung:", "Warnings:"), on(p.warnings), Warnings),
+                        (tr("Kostenwarnung:", "Cost warning:"), on(p.cost_guard), CostGuard),
+                        (tr("Sicherheitsfragen:", "Confirmations:"), on(p.confirmations), Confirmations),
                         (tr("Produktionshilfe:", "Production help:"), on(p.production_help), ProductionHelp),
                         (tr("Bilanz (Taste B):", "Ledger (key B):"), on(p.ledger), Ledger),
                         (tr("Preistabelle (Taste P):", "Price table (key P):"), on(p.price_table), PriceTable),
-                        (tr("Alles verkaufen:", "Sell all:"), on(p.sell_all), SellAll),
                         (tr("Chronik (Taste L):", "Log (key L):"), on(p.event_log), EventLog),
+                        (tr("Kreditübersicht:", "Loan summary:"), on(p.loan_summary), LoanSummary),
+                        (tr("Alles verkaufen:", "Sell all:"), on(p.sell_all), SellAll),
                         (tr("Aufträge kopieren (C, E):", "Copy orders (C, E):"), on(p.order_copy), OrderCopy),
-                        (tr("Sicherheitsfragen:", "Confirmations:"), on(p.confirmations), Confirmations),
                         (tr("Amtsinfo:", "Office info:"), on(p.office_info), OfficeInfo),
+                        (tr("Bericht mit Namen:", "Named reports:"), on(p.report_header), ReportHeader),
+                    ]
+                } else {
+                    // what changes the game itself: every row off is the original
+                    vec![
                         (tr("Gnade bei Schulden:", "Debt mercy:"), on(p.debt_mercy), DebtMercy),
                         (tr("Bis 255 Arbeiter:", "Up to 255 workers:"), on(p.more_workers), MoreWorkers),
+                        (tr("Erbfolge:", "Succession:"), on(p.auto_heir), AutoHeir),
+                        (tr("Marktsättigung:", "Market saturation:"), on(p.slippage), Slippage),
+                        (tr("Handelnde Konkurrenz:", "Trading rivals:"), on(p.rival_traders), RivalTraders),
+                        (tr("Stiftungen:", "Endowments:"), on(p.late_sinks), LateSinks),
                         (tr("Wettbewerbsnamen:", "Contest names:"), on(p.contest_names), ContestNames),
                     ]
                 };
-                f.raw(b"$Z$C^ Extras _$Z");
+                let title = [tr("Extras", "Extras"), tr("Extras: Hilfen", "Extras: helpers"), tr("Extras: Hausregeln", "Extras: house rules")][page as usize % 3].clone();
+                f.raw(b"$Z$C^ ").txt(&title).raw(b" _$Z");
                 let slot = 1 + 6 * assets.font.advance[b'M' as usize];
                 for (label, value, k) in rows {
                     let tog = Action::Opt(super::super::Opt::Pref(k), m);
@@ -130,9 +142,14 @@ impl Game {
                     }
                     f.raw(b"$N");
                 }
-                let other = if page == 0 { tr("Hilfen und Hausregeln...", "Helpers and house rules...") } else { tr("Anzeige und Komfort...", "Display and comfort...") };
-                f.raw(b"$Z$C").item(t(&other), Action::Open(Menu::Extras(1 - page)));
-                self.popups.push_back(f.popup_at([80, 40, 480, 400]).with_menu(m));
+                // the other two pages
+                let names = [tr("Anzeige...", "Display..."), tr("Hilfen...", "Helpers..."), tr("Hausregeln...", "House rules...")];
+                f.raw(b"$Z$C");
+                for k in (0..3u8).filter(|&k| k != page % 3) {
+                    f.item(t(&names[k as usize]), Action::Open(Menu::Extras(k))).raw(b"    ");
+                }
+                // taller than Optionen: the helpers page holds twelve rows and the three openers
+                self.popups.push_back(f.popup_at([80, 20, 480, 440]).with_menu(m));
                 return None;
             }
             Menu::Music => {

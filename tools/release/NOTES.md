@@ -1,3 +1,11 @@
+## What's new in the next release (draft, unreleased)
+
+**More Extras.** All off by default, as before; the Extras window (Tab) now has three pages: display and comfort, helpers, house rules.
+
+- House rules: **Erbfolge** (the eldest living child inherits when no heir is named, so a house with children does not die out), **Marktsättigung** (selling much in one city in one turn pays less per unit; the branch screen shows what a sale pays now), **Handelnde Konkurrenz** (computer players with a branch produce and sell goods) and **Stiftungen** (endow a building in a city where you have a branch: costly, raises the city's wealth and the citizens' favour).
+- Helpers: **Kostenwarnung** asks "Trotzdem kaufen?" before a residence, storage, transporter, gift or castle purchase that would overdraw your cash, and shows the order costs in red when they exceed your cash; **Kreditübersicht** adds total debt, yearly interest and the next due year to the Kreditbuch; **Bericht mit Namen** heads the turn report with the player's name in hot-seat games.
+- The price table explains its gold and red numbers in a line under the table.
+
 ## What's new in 0.2.0
 
 **Extras.** Press **Tab** (or Spieloptionen → Optionen → "Extras...") for optional features the original does not have. All are off by default, so a fresh install still plays like the original, and none of them changes your save files: they are stored in `prefs.txt` next to the saves. The README explains each one.

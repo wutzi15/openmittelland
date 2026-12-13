@@ -178,7 +178,7 @@ impl Game {
                 // ours (pref `sell_all`): a button on the open sea below the ship (drawn in
                 // `Game::draw`), hotkey V
                 if assets.prefs.borrow().sell_all {
-                    d.hots.push(Hot { label: vec![], pos: SELL_ALL_AT, rect: [SELL_ALL_AT.0, SELL_ALL_AT.1, 105, 22], act: Game::sell_all_ask(assets) });
+                    d.hots.push(Hot { label: vec![], pos: SELL_ALL_AT, rect: [SELL_ALL_AT.0, SELL_ALL_AT.1, 105, 22], act: self.sell_all_ask(assets) });
                 }
                 // owner flags (rules-30 §1): ICONP6 in the owner's colour at the city's P3; a 40x20 item created before
                 // the towns, so it wins the hover where they overlap and lights nothing (rules-63 §1)
@@ -353,6 +353,19 @@ impl Game {
         d
     }
 
+    /// Ours (`prefs.loan_summary`): the Kreditbuch's summary as banner markup (the book's pages are full with four
+    /// loans): total debt, interest per year as the bill takes it, the next due year (highlighted as in the book).
+    pub(super) fn loan_summary(&self, assets: &Assets) -> Option<Vec<u8>> {
+        let p = assets.prefs.borrow();
+        let loans: Vec<&Vec<u8>> = self.st.heap.all(56, self.me().filter(|_| p.loan_summary)? as u8, mad_sim::heap::ANY).into_iter().map(|i| &self.st.heap.recs[i]).collect();
+        let years = loans.iter().map(|r| r[3]).min()?;
+        let debt: i64 = loans.iter().map(|r| mad_sim::heap::r32(r, 5) as i64).sum();
+        let interest: i64 = loans.iter().map(|r| mad_sim::heap::r32(r, 5) as i64 * r[9] as i64 / 100).sum();
+        let hl: &[u8] = if years <= 2 { b"$h" } else { b"" };
+        let head = format!("{} {}, {} {}, {} ", p.tr("Schulden", "Debt"), super::dotted(debt), p.tr("Zinsen", "interest"), super::dotted(interest), p.tr("fällig", "due"));
+        Some([&t(&head), hl, &t(&(self.st.year as u32 + years as u32).to_string()), hl].concat())
+    }
+
     pub(super) fn draw_room(&self, frame: &mut Frame, assets: &Assets, r: Room, mouse: (i32, i32), hover: bool) {
         let d = self.room_def(assets, r);
         if let Some(w) = d.window {
@@ -370,7 +383,8 @@ impl Game {
             }
         }
         if let Some(title) = &d.banner {
-            self.draw_banner(frame, assets, title, d.banner_icon);
+            let sub = if r == Room::Kreditbuch { self.loan_summary(assets) } else { None };
+            self.draw_banner_sub(frame, assets, title, d.banner_icon, sub.as_deref());
         }
         let (ox, oy, w) = d.window.map_or((0, 0, 640), |w| (w[0], w[1], w[2]));
         let items: Vec<&[u8]> = d.items.iter().map(Vec::as_slice).collect();

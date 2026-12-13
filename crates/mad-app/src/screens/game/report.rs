@@ -133,6 +133,14 @@ impl Game {
         pack_pages(self.log.iter().rev().map(|(y, l)| (1 + (height(&format!("{y}: {l}")) - one) / crate::text::LINE_H).max(1) as usize), LOG_LINES)
     }
 
+    /// Ours (`prefs.report_header`): "Bericht für <Name>" for the player whose turn ended, with more than one human.
+    pub(super) fn report_header(&self, assets: &Assets) -> Option<String> {
+        let p = assets.prefs.borrow();
+        let h = self.turn_of.filter(|_| p.report_header && self.st.humans().count() > 1)?;
+        let head = format!("{} {}", p.tr("Bericht für", "Report for"), self.pref(h as u8, 4, 1));
+        Some(raw_line(&[b"$C^ ".as_slice(), &t(&head), b" _$Z$L"].concat(), None))
+    }
+
     fn report_screens(&mut self, assets: &Assets, ev: Vec<SimEvent>, asked: Vec<String>) {
         let n0 = self.popups.len();
         for e in &ev {
@@ -268,6 +276,15 @@ impl Game {
         // reaction under the menu; rules-13); it ends with the turn end
         let prefix = self.turn_end.window.len();
         turn_lines.splice(0..0, self.turn_end.window.iter().cloned());
+        // ours (`prefs.report_header`): hot seat, a fresh turn-end window names its reader
+        let ending = self.turn_end.reporting_early || self.turn_end.pending_cash.is_some() || ev.iter().any(|e| matches!(e, SimEvent::Bill { .. } | SimEvent::TurnEndCash { .. } | SimEvent::TurnStart { .. }));
+        if prefix == 0
+            && ending
+            && !turn_lines.is_empty()
+            && let Some(head) = self.report_header(assets)
+        {
+            turn_lines.insert(0, head);
+        }
         if self.turn_end.reporting_early {
             self.turn_end.window = turn_lines.clone();
         } else {
@@ -1726,6 +1743,11 @@ impl Game {
             ReliefNoSiege { .. } => return None,
             Returned { .. } | TransportersBuilt { .. } | CargoDamaged { .. } | MissionDone { .. } | BranchSold { .. } => return None,
             TurnEndCash { .. } => return None, // the turn-end report's banner cash
+            // ours (house rule `late_sinks`)
+            Endowed { city, cost } => {
+                let (name, cost) = (self.loc(*city), dotted(cost));
+                assets.prefs.borrow().tr(&format!("Ihr stiftet der Stadt {name} ein Bauwerk für {cost} Taler. Die Bürger danken es Euch."), &format!("You endow a building in {name} for {cost} Taler. The citizens are grateful.")).to_string()
+            }
             other => format!("{other:?}"),
         })
     }

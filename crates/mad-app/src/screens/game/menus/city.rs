@@ -70,6 +70,23 @@ impl Game {
                         f.icon_item(&format!("Lager für {} Taler eröffnen", dotted(price)), act)
                     }
                 };
+                // ours (house rule `late_sinks`): the endowment, where the player has a branch
+                if self.st.house.late_sinks && self.st.branch_at(h, c as usize).is_some() {
+                    let pr = assets.prefs.borrow();
+                    let (name, cost) = (self.loc(c), dotted(self.st.endow_cost(c as usize)));
+                    let boxed = |s: String| Action::Boxed([b"$C".as_slice(), &t(&s)].concat(), [140, 160, 360, 160]);
+                    let act = match self.st.endow_check(h, c as usize) {
+                        Ok(_) => {
+                            let q = pr.tr(&format!("Der Stadt {name} ein Bauwerk für {cost} Taler stiften? Das hebt ihren Reichtum und Eure Gunst bei den Bürgern."), &format!("Endow a building in {name} for {cost} Taler? It raises the city's wealth and the citizens' favour toward you.")).to_string();
+                            Action::YesNo([b"$C".as_slice(), &t(&q), b"$N$N%m  %m"].concat(), [100, 140, 440, 200], Box::new(Action::Sim(Command::Endow { city: c }, Some(m))))
+                        }
+                        Err("the city wants for nothing") => boxed(pr.tr(&format!("{name} fehlt es an nichts mehr: die Stadt nimmt keine Stiftung an."), &format!("{name} wants for nothing: the city takes no endowment.")).to_string()),
+                        Err(_) => boxed(pr.tr(&format!("Ein Bauwerk für {name} kostet {cost} Taler. So viel habt Ihr nicht."), &format!("A building for {name} costs {cost} Taler. You do not have that much.")).to_string()),
+                    };
+                    // on its own row right under the Lager line (the close item has no line end; a wider gap would be taken for
+                    // the one above the Lager line by `draw_city_extras`)
+                    f.raw(if self.st.branches(h) > 1 { b"$N$C".as_slice() } else { b"$C" }).item(t(pr.tr(&format!("Bauwerk für {cost} Taler stiften"), &format!("Endow a building for {cost} Taler"))), act);
+                }
                 self.popups.push_back(f.popup_at([80, 20, 480, 440]).with_menu(m));
             }
             Menu::PrivCity(code) => {

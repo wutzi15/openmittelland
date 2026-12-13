@@ -708,7 +708,7 @@ impl Game {
             (Event::Key(Key::Tab), _) if self.me().is_some() => self.open(ctx.assets, Menu::Extras(0)),
             // ours (pref `sell_all`): V at the Kontor or on the Handel map
             (Event::Key(Key::Char(b'v' | b'V')), None) if self.me().is_some() && matches!(self.room, None | Some(Room::Handel)) && ctx.assets.prefs.borrow().sell_all => {
-                return self.act(Self::sell_all_ask(ctx.assets), ctx);
+                return self.act(self.sell_all_ask(ctx.assets), ctx);
             }
             (Event::Left(x, y), None) if self.room == Some(Room::Bezahlung) => self.wage_click(ctx.assets, (x, y)),
             (Event::Left(x, y), None) if let Some(r) = self.room => {

@@ -30,7 +30,7 @@ Saves and options go to `%APPDATA%\mittelland-ad` (Windows) or `~/.local/share/m
 
 ### Extras
 
-OpenMittelland adds optional features the original does not have. All are off by default, so a fresh install plays like the original. They are stored in `prefs.txt` next to the saves, never in `CONFIG.DAT` or the `GAMEn.DAT` saves, which stay readable by the original. Open the Extras window with **Tab** (wherever no other window is open) or Spieloptionen → Optionen → "Extras...". It has two pages; the last line switches between them. Click an option's bullet or value to change it; changes apply at once.
+OpenMittelland adds optional features the original does not have. All are off by default, so a fresh install plays like the original. They are stored in `prefs.txt` next to the saves, never in `CONFIG.DAT` or the `GAMEn.DAT` saves, which stay readable by the original. Open the Extras window with **Tab** (wherever no other window is open) or Spieloptionen → Optionen → "Extras...". It has three pages (display and comfort, helpers, house rules); the last line leads to the other two. Click an option's bullet or value to change it; changes apply at once.
 
 | page | option | key | what it does |
 |---|---|---|---|
@@ -45,17 +45,24 @@ OpenMittelland adds optional features the original does not have. All are off by
 | | Spielnummer wählen | | choose the game number or play the daily game |
 | | Szenen überspringen | Space | skip court, funeral, election and dismissal scenes |
 | | Posten überspringen | Tab | let an auction lot run without you, at once |
-| Hilfen und Hausregeln | Schuldenwarnung | | warnings at the start and the end of your turn |
+| Hilfen | Schuldenwarnung | | warnings at the start and the end of your turn |
+| | Kostenwarnung | | ask before a purchase that overdraws your cash; order costs in red |
+| | Sicherheitsfragen | | ask before actions that can't be taken back |
 | | Produktionshilfe | `H` | production advice on the branch screen |
 | | Bilanz | `B` | your yearly accounts |
 | | Preistabelle | `P` | all prices in all cities |
-| | Alles verkaufen | `V` | sell the stock of every branch at once |
 | | Chronik | `L` | every report of this session |
+| | Kreditübersicht | | Kreditbuch: total debt, yearly interest, next due year |
+| | Alles verkaufen | `V` | sell the stock of every branch at once |
 | | Aufträge kopieren | `C`, `E` | copy orders from one branch to another |
 | | Amtsinfo | | who fills an office and how the vote stands |
-| | Sicherheitsfragen | | ask before actions that can't be taken back |
-| | Gnade bei Schulden | | house rule: debt never takes your last branch |
-| | Bis 255 Arbeiter | | house rule: up to 255 workers per production order |
+| | Bericht mit Namen | | hot seat: the turn report names its reader |
+| Hausregeln | Gnade bei Schulden | | debt never takes your last branch |
+| | Bis 255 Arbeiter | | up to 255 workers per production order |
+| | Erbfolge | | the eldest living child inherits when no heir is named |
+| | Marktsättigung | | selling much in one city in one turn pays less per unit |
+| | Handelnde Konkurrenz | | computer players with a branch produce and sell |
+| | Stiftungen | | endow a building in a city where you have a branch |
 | | Wettbewerbsnamen | | names for the newspaper contest's unnamed disciplines |
 
 The keys work in the Kontor (some also on the Handel map or the branch screen) and only while their option is on.
@@ -76,9 +83,12 @@ The keys work in the Kontor (some also on the Handel map or the branch screen) a
 #### Helpers
 
 - **Schuldenwarnung.** At the start of your turn a "Warnung" window appears if your debts will trigger a seizure at the year end (and says so when only one branch is left, which can then be lost), if a loan falls due next year, or if your confirmed orders cost more than your cash. The same warnings come again when you end the turn, with "Runde trotzdem beenden?", since buying a branch or confirming orders during the turn can cause them; buying a branch that would leave less cash than the confirmed orders cost asks "Trotzdem kaufen?" first: with too little cash left for the orders, the year-end debt check can seize goods and even a branch.
+- **Kostenwarnung.** Before a purchase that would leave your cash below zero, a question shows the cash you would have left, says when that means a seizure at the year end, and asks "Trotzdem kaufen?". It covers buying, building, extending and renovating a residence, buying storage, building and repairing transporters, courtship gifts and a castle offered to you (`[EXE text]`). On the branch screen "Kosten" turns red while the confirmed orders of all your branches cost more than your cash. Schuldenwarnung tells you at the turn's start and end; this one stops you at the purchase, so the two are separate options.
 - **Produktionshilfe.** On the branch screen press `H` or click "Hilfe (H)". For the branch's first production order it shows: the best ratio of workers to means for that good (for example Korn 5:1, Fisch 3:1), how many means your workers can use, the expected yield at average weather times the local price, the cost and the profit. Each year a limit between 30 and 39 is drawn; every worker above it adds only half as much. Below that, a table lists every good of the city with its ratio, means price and local price.
 - **Bilanz.** `B` in the Kontor. Page one: net worth and cash per year with bars, last ten years. Page two ("Niederlassungen"): per city, the sales of the shipments from that branch minus its wages, means and transport. Not counted per branch: goods sold directly on the branch screen, tolls and director fees. A year appears at the start of the next turn. The accounts are kept while the game runs and start empty after loading.
-- **Preistabelle.** `P` in the Kontor: all 15 goods in all ten cities; the highest price of each good (best to sell) is in gold, the lowest (best to buy) in red.
+- **Preistabelle.** `P` in the Kontor: all 15 goods in all ten cities; the highest price of each good (best to sell) is in gold, the lowest in red; a line under the table says so.
+- **Kreditübersicht.** In the Kreditbuch the banner's second line shows your total debt, the interest you pay per year and the year the next loan falls due (in red when it is at most two years away). The book's pages stay as they are.
+- **Bericht mit Namen.** With more than one human player, the report window at a turn's end starts with "Bericht für <name>", so everyone at the screen knows whose report it is.
 - **Alles verkaufen.** `V` in the Kontor or on the Handel map, or the gold "Verkaufen" on the map's sea. After a Ja/Nein question it sells the whole stock of every branch at local prices, exactly as if you clicked the empty-warehouse icon in each branch, and shows what was sold where.
 - **Chronik.** `L` in the Kontor: the text of every report window of this session (turn ends, year ends, fate), newest first, page by page. It starts empty after loading.
 - **Aufträge kopieren.** On a branch screen `C` copies its four order slots, `E` pastes them into the branch you are looking at. The game checks each order at the new place; an order that is impossible there shows as impossible. Confirmed orders already carry over to the next year by themselves.
@@ -91,6 +101,10 @@ These change the game. A save played with them can behave differently when loade
 
 - **Gnade bei Schulden.** When debt reaches the last stage, the original rolls between a court case and seizing your last branch, which ends the game. With this on it is always the court case. The dice are still rolled, so the rest of the game stays the same.
 - **Bis 255 Arbeiter.** Production orders take up to 255 workers instead of 40, and the original's crowding rule is off: there workers above a yearly limit of 30 to 39 add only half as much each; with this option every worker counts fully, so twice the workers make twice the goods (and cost twice the wages).
+- **Erbfolge.** In the original a house whose main heir has died ends with the head's death, even with other children alive, and everything goes to the archbishopric. With this on, the eldest living child becomes the heir when the heir or the head dies.
+- **Marktsättigung.** The original pays the list price for every unit, however much you sell. With this on, each unit sold in a city in the same turn (by anyone) lowers what the next unit pays, in a straight line down to a quarter of the price once three quarters of the population are supplied. The list price itself moves at the turn end as before. On the branch screen, rest the pointer on a good, its stock number, the warehouse or a "Verkauft" order: the line at the lower left shows what the sale pays now next to the list-price value ("Erlös: 10.171 (Liste 21.000)"). "Alles verkaufen" shows the same in its question. A shipment is paid at the prices and sales of its arrival, so its quote is an estimate.
+- **Handelnde Konkurrenz.** In the original, computer persons own branches but never trade. With this on, each of their branches plans one production a year for the most profitable good and market, pays for it, and sells the result at the start of the year, at home or by cart. Their sales count toward Marktsättigung, and the rich computer houses grow much richer over the decades.
+- **Stiftungen.** The city window of a city where you have a branch gets the line `[EXE text]`. After a Ja/Nein question you pay for a public building: the city gains wealth, and everybody in the city likes you more (people in its county and at the prince's court a little). The price grows with the city's size and wealth, with the years and with every endowment; a city at the top of the wealth scale takes none. A use for late-game fortunes.
 - **Wettbewerbsnamen.** The newspaper contest names its disciplines from a table that stops after Glas, so Salz, Tuch, Silber, Pfeffer and Waffen show up nameless ("„ Tuch“"; the original prints garbage there). With this on they read "Das reinste Salz", "Das feinste Tuch", "Das edelste Silber", "Der schärfste Pfeffer" and "Die besten Waffen", in the entry window and in the results.
 
 Command-line options:

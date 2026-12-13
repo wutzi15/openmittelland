@@ -3,10 +3,19 @@
 use super::*;
 
 impl Game {
+    #[cfg(test)]
     pub(super) fn banner_text(&self, title: &[u8]) -> Vec<u8> {
+        self.banner_text_sub(title, None)
+    }
+
+    /// `sub`: markup in place of the name line (ours: the Kreditbuch summary).
+    fn banner_text_sub(&self, title: &[u8], sub: Option<&[u8]>) -> Vec<u8> {
         let Some(h) = self.banner_person() else { return vec![] };
         let mut src = [b"$t$|$H$3<$R".as_slice(), title, b", A.D. ", &t(&self.shown_year().to_string()), b"$|$C$("].concat();
-        src.extend(t(&format!("{}, {}", self.person_name(h as u8), self.rank(h))));
+        match sub {
+            Some(s) => src.extend(s),
+            None => src.extend(t(&format!("{}, {}", self.person_name(h as u8), self.rank(h)))),
+        }
         src.extend(b"$)$g$d");
         src
     }
@@ -28,10 +37,14 @@ impl Game {
     }
 
     pub(super) fn draw_banner(&self, frame: &mut Frame, assets: &Assets, title: &[u8], icon: bool) {
+        self.draw_banner_sub(frame, assets, title, icon, None)
+    }
+
+    pub(super) fn draw_banner_sub(&self, frame: &mut Frame, assets: &Assets, title: &[u8], icon: bool, sub: Option<&[u8]>) {
         if icon {
             frame.blit(&assets.icon(BANNER)[0], 1, 0);
         }
-        text::draw(frame, &assets.font, &text::layout(&assets.font, &self.banner_text(title), &[], &[], 640, &[]), 0, 0);
+        text::draw(frame, &assets.font, &text::layout(&assets.font, &self.banner_text_sub(title, sub), &[], &[], 640, &[]), 0, 0);
         // Item text starts at the item's own origin; the window inset does not apply ([UNVERIFIED]).
         let gold = text::layout(&assets.font, &self.gold_text(), &[], &[], GOLD_RECT[2] + 24, &[]);
         text::draw(frame, &assets.font, &gold, GOLD_RECT[0] - 12, GOLD_RECT[1] - 12);
@@ -78,9 +91,10 @@ impl Game {
             }
         }
         // the Lager item's icon ICON2F at the item's start (live A/B capture)
-        if !w.laid.items.is_empty() {
+        // (an only branch has no Lager item: the item there is ours, the endowment)
+        let own = self.me().is_some_and(|h| self.st.branch_at(h, c as usize).is_some());
+        if !w.laid.items.is_empty() && !(own && self.me().is_some_and(|h| self.st.branches(h) <= 1)) {
             let it = w.item_rect(0);
-            let own = self.me().is_some_and(|h| self.st.branch_at(h, c as usize).is_some());
             frame.blit(&assets.icon(if own { 0x30 } else { 0x2F })[0], it.x, it.y - ICON_DY); // open / close (formats §11.2)
         }
     }
