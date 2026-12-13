@@ -131,3 +131,21 @@ fn rules07_s5_8_path_adjacent() {
     let (r, d, c) = b.path(0, 0);
     assert_eq!((r, d, c as usize), (1, 4, i));
 }
+
+/// rules-73 §3.2: the walk-sound `rand(100)` at walk frames 2 and 5 is drawn in ESC mode too (only the sample pick
+/// `rand(6)` is display-only): a six-frame step draws exactly two numbers.
+#[test]
+fn rules73_s3_2_walk_roll_in_esc_mode() {
+    let mut b = Battle::new(0, &field());
+    b.deploy(0, 1, 0, 0, 0, 0);
+    let m = &mut b.men[0];
+    let dest = (m.x + 1, m.y);
+    (m.state, m.frames, m.frame_idx, m.dest) = (3, 6, 0, Some(dest));
+    let (mut r, mut want) = (Rng::new(7), Rng::new(7));
+    for _ in 0..6 {
+        b.advance(&mut r);
+    }
+    want.n(100);
+    want.n(100);
+    assert_eq!((r.s, (b.men[0].x, b.men[0].y)), (want.s, dest));
+}

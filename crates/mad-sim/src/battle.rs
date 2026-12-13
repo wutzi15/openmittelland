@@ -2,6 +2,14 @@
 //! Pure grid simulation over one `SZENARIO.DAT` field; setup and outcome live in `fight.rs`.
 //! All units are computer-controlled (the original's ESC mode), and only ESC-mode RNG draws are
 //! made (rules-07 §5.11 recommendation): presentation-only `rand` calls are skipped.
+//!
+//! Display-only draws (rules-73 §3.1, the [disp] entries) are the sample picks; an app that wants the original's
+//! sound choice draws them from its own RNG, never from `State::rng`, at these points of a frame (`advance`):
+//! cannon fired `rand(6)` (step logic, after the scatter); walk frames 2 and 5 `rand(6)` when the shared walk roll
+//! `rand(100)` (drawn here) is below 60; strike frame 3, parry frame 3, operate-cannon frame 5, bomb laid (frame 6)
+//! and the hit splash `rand(9)` ([`Fx::Hit`]); an explosion's two `rand(6)` around its shared `rand(100)`
+//! ([`Fx::Explosion`]); the end of a fall `rand(2)`. Everything else, including the walk and explosion
+//! `rand(100)`, the ambience and the music groups, is drawn in both modes and stays here.
 
 use crate::rng::Rng;
 
