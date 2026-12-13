@@ -476,6 +476,16 @@ impl Game {
     fn plot_question(&self, assets: &Assets, f: &mut Form, q: &mad_sim::Ask) {
         use mad_sim::Ask;
         match *q {
+            Ask::Plot { kind: 32 | 33 | 34 | 39 | 41 | 44 | 47 | 48, .. } => self.plot_question_business(assets, f, q),
+            Ask::Plot { kind: 36 | 37 | 38 | 40 | 42 | 43 | 45 | 46 | 49, .. } => self.plot_question_society(assets, f, q),
+            _ => unknown_question(f, q),
+        }
+    }
+
+    /// Sub-plot questions of business: inventor, book, expedition, cartel, excavation, contracts, cart lease.
+    fn plot_question_business(&self, assets: &Assets, f: &mut Form, q: &mad_sim::Ask) {
+        use mad_sim::Ask;
+        match *q {
             Ask::Plot { kind: 32, step, arg, .. } => {
                 // inventor (rules-13 §2.1): EXE 0xA44DB, 0xA4767, 0xA49C7, 0xA5005; handler 0xA9EE0, 0xAA26D
                 let text = |a: u32| assets.text(a);
@@ -522,14 +532,6 @@ impl Game {
                 };
                 f.inline(&src, vec![Action::Answer(0), Action::Answer(1)]);
             }
-            Ask::Plot { kind: 42, arg, arg2, .. } => {
-                // church seminar offer (rules-13 §2.10): EXE 0x892D7; arg2 = title | city << 4 | season << 8
-                let title = assets.name_table((0xB4E98, 4)).get((arg2 & 15) as usize % 4).cloned().unwrap_or_default();
-                let season = assets.name_table((0xB715C, 4)).get((arg2 >> 8 & 3) as usize).cloned().unwrap_or_default();
-                let city = self.loc(((arg2 >> 4) & 15) as u8 % 10).to_string();
-                let src = super::super::subst(&super::super::subst_seq(&assets.text(0x892D7), b"%s", &[t(&title), t(&season), t(&city)]), b"%d", &t(&dotted(arg)));
-                f.inline(&src, vec![Action::Answer(0), Action::Answer(1)]);
-            }
             Ask::Plot { kind: 48, arg, arg2, .. } => {
                 // cart lease offer (rules-13 §2.16): EXE 0xA8E7E; arg = yearly payment, arg2 = n | place << 8 | branch << 16
                 let place = assets.name_table((0xB6EA0, 3)).get(((arg2 >> 8) & 255) as usize % 3).cloned().unwrap_or_default();
@@ -538,6 +540,126 @@ impl Game {
                 let src = super::super::subst_seq(&assets.text(0xA8E7E), b"%s", &[t(&place), t(&city)]);
                 let src = super::super::subst(&super::super::subst(&super::super::subst(&src, b"%1N1", &t(&self.pref(me, 1, 1))), b"%l", &t(&(self.st.year as i32 + 5).to_string())), b"%w", &t(&(arg2 & 255).to_string()));
                 f.inline(&super::super::subst(&src, b"%d", &t(&dotted(arg))), vec![Action::Answer(0), Action::Answer(1)]);
+            }
+            Ask::Plot { kind: 44, arg, arg2, .. } => {
+                // topple contract (rules-13 §2.12): EXE 0xA6B65; arg = reward, arg2 = target | figure << 8 | counter << 12
+                let (x, figure, c) = ((arg2 & 255) as u8, ((arg2 >> 8) & 15) as usize, (arg2 >> 12) & 15);
+                let me = self.me().unwrap_or(0) as u8;
+                let fig = assets.name_table((0xB6C84, 3)).get(figure % 3).cloned().unwrap_or_default();
+                let poss = assets.name_table((0xB6C90, 2)).get((self.st.persons[x as usize].gender() & 1) as usize).cloned().unwrap_or_default();
+                let s = super::super::subst(&super::super::subst(&assets.text(0xA6B65), b"%1N0", &t(&self.pref(me, 1, 0))), b"%1N5", &t(&self.pref(x, 1, 5)));
+                let s = super::super::subst_seq(&s, b"%s", &[t(&fig), t(&poss)]);
+                let s = super::super::subst(&super::super::subst(&s, b"%l", &t(&(self.st.year as i32 + 3 + c).to_string())), b"%d", &t(&dotted(arg)));
+                f.inline(&s, vec![Action::Answer(0), Action::Answer(1)]);
+            }
+            Ask::Plot { kind: 47, arg, arg2, .. } => {
+                // sales contract (rules-13 §2.15): EXE 0xA7495; arg = penalty, arg2 = c | city << 3 | good << 7 | name << 11 | adj << 18 | Q << 20
+                let (c, city, g, name, adj, q) = (arg2 & 7, (arg2 >> 3) & 15, ((arg2 >> 7) & 15) as u8, (arg2 >> 11) & 127, (arg2 >> 18) & 3, (arg2 >> 20) & 1023);
+                let price = if (g as usize) < 15 { self.st.cities[(city as usize).min(9)].price(g as usize) as i32 } else { 0 };
+                let y = q * price / 2;
+                let adjective = assets.name_table((0xB6D44, 4)).get(adj as usize).cloned().unwrap_or_default();
+                let first = assets.name_table((0xB4FB8, 117)).get(name as usize).cloned().unwrap_or_default();
+                let cname = t(self.loc(city as u8));
+                let s = super::super::subst_seq(&assets.text(0xA7495), b"%s", &[t(&adjective), t(&first), cname.clone(), cname, t(self.good(g))]);
+                let s = super::super::subst(&s, b"%w", &t(&c.to_string()));
+                let s = super::super::subst_seq(&s, b"%d", &[t(&q.to_string()), t(&y.to_string()), t(&arg.to_string())]);
+                f.inline(&s, vec![Action::Answer(0), Action::Answer(1)]);
+            }
+            Ask::Plot { kind: 34, step: 10, arg, arg2 } => {
+                // trade expedition (rules-13 §2.3): one window for carts and escort, both answers at once;
+                // arg = free carts, arg2 = destination | W << 4 | M << 14
+                let dest = assets.name_table((0xB6C44, 7)).get((arg2 & 15) as usize % 7).cloned().unwrap_or_default();
+                let (w, m) = ((arg2 >> 4) & 1023, (arg2 >> 14) & 1023);
+                let mut head = super::super::subst(&super::super::subst_seq(&assets.text(0xAA65D), b"%d", &[t(&w.to_string()), t(&m.to_string())]), b"%s", &t(&dest));
+                let body = assets.text(0xAA710);
+                let cut = body.windows(2).position(|w| w == b"%a").unwrap_or(body.len());
+                head.extend(super::super::subst(&body[..cut], b"%d", &t(&dotted(arg))));
+                f.raw(&head).raw(b"$Z$L");
+                let (n, soldiers) = (self.amount.min(arg as u32), self.bribe);
+                f.digits(n, 3, Field::Amount).txt(" Fuhrwerke mit ");
+                f.digits(soldiers, 4, Field::Bribe).txt(&format!(" Söldnern als Eskorte. Eure Kosten: {} Taler.", 100 * n + 200 * soldiers)).raw(b"$Z$C");
+                f.item(t("Losschicken"), Action::AnswerPair(n, soldiers));
+            }
+            Ask::Plot { kind: 34, .. } => {
+                f.txt("");
+            }
+            Ask::Plot { kind: 39, step, arg, .. } => {
+                // cartwright cartel (rules-13 §2.7): step 0 arg = city | figure << 4 | time << 6; step 1 arg = yearly price
+                if step == 0 {
+                    let city = t(self.loc((arg & 15) as u8 % 10));
+                    let figure = assets.name_table((0xB4D58, 3)).get(((arg >> 4) & 3) as usize % 3).cloned().unwrap_or_default();
+                    let time = assets.name_table((0xB4D4C, 3)).get(((arg >> 6) & 3) as usize % 3).cloned().unwrap_or_default();
+                    let me = self.me().unwrap_or(0) as u8;
+                    let s = super::super::subst_seq(&assets.text(0x88BB5), b"%s", &[city, t(&time), t(&figure)]);
+                    f.inline(&super::super::subst(&s, b"%1N1", &t(&self.pref(me, 1, 1))), vec![Action::Answer(0), Action::Answer(1)]);
+                } else {
+                    // EXE 0x88E20: rent for 0..10 years (digit field) or shout "Betrüger!"
+                    let head = assets.text(0x88E20);
+                    let cut = head.windows(2).position(|w| w == b"%a").unwrap_or(head.len());
+                    f.raw(&super::super::subst(&head[..cut], b"%d", &t(&dotted(arg)))).raw(b"$Z$L");
+                    let y = self.amount.min(10);
+                    f.item(t("Den Service"), Action::Answer(y)).raw(b" ");
+                    f.digits(y, 2, Field::Amount).txt(if y == 1 { " Jahr" } else { " Jahre" }).txt(" mieten oder").raw(b"$N");
+                    f.item(t("laut >Betrüger!< rufen"), Action::Answer(0));
+                }
+            }
+            Ask::Plot { kind: 33, step, arg, arg2 } => {
+                // book publishing (rules-13 §2.2)
+                let nt = |addr: u32, n: usize, i: i32| assets.name_table((addr, n)).get(i as usize % n).cloned().unwrap_or_default();
+                let me = self.me().unwrap_or(0);
+                match step {
+                    0 => {
+                        // EXE 0x9CA0E: arg = name | profession << 7 | dress << 12 | season << 13
+                        let (name, prof, dress, season) = (arg & 127, (arg >> 7) & 31, (arg >> 12) & 1, (arg >> 13) & 3);
+                        let s = super::super::subst_seq(&assets.text(0x9CA0E), b"%s", &[t(&nt(0xB6028, 4, season)), t(&nt(0xB6038, 2, dress)), t(&nt(0xB4FB8, 117, name)), t(&nt(0xB596C, 32, prof))]);
+                        f.inline(&s, vec![Action::Answer(0), Action::Answer(1)]);
+                    }
+                    1 => {
+                        // EXE 0x9CBE7: arg = price, arg2 = book | grade << 6 | place << 10 | name << 11
+                        let (book, grade, place, name) = (arg2 & 63, (arg2 >> 6) & 15, (arg2 >> 10) & 1, (arg2 >> 11) & 127);
+                        let parts = [t(&self.st.name_str(self.st.persons[me].name() as usize)), t(&nt(0xB6048, 2, place)), t(&nt(0xB5530, 49, book)), t(&nt(0xB6050, 11, grade)), t(&nt(0xB4FB8, 117, name))];
+                        let s = super::super::subst(&super::super::subst_seq(&assets.text(0x9CBE7), b"%s", &parts), b"%d", &t(&dotted(arg)));
+                        f.inline(&s, vec![Action::Answer(0), Action::Answer(1)]);
+                    }
+                    10 => {
+                        // EXE 0xA308B and the offer format 0xA3124; arg = three qualities (4 bits each), arg2 = book | grade << 6
+                        let (book, grade) = (arg2 & 63, (arg2 >> 6) & 15);
+                        let mut s = super::super::subst_seq(&assets.text(0xA308B), b"%s", &[t(&nt(0xB5530, 49, book)), t(&nt(0xB6050, 11, grade))]);
+                        for k in 0..3 {
+                            let q = (arg >> (4 * k)) & 15;
+                            let line = super::super::subst_seq(&assets.text(0xA3124), b"%s", &[
+                                t(&nt(0xB68BC, 2, q >> 3 & 1)), t(&nt(0xB68A4, 2, q >> 2 & 1)), t(&nt(0xB68AC, 2, q >> 1 & 1)), t(&nt(0xB68B4, 2, q & 1)),
+                            ]);
+                            let line = super::super::subst(&line, b"%d", &t(&dotted(q + 5)));
+                            s = super::super::subst_seq_first_one(&s, &line);
+                        }
+                        f.inline(&s, (0..3).map(Action::Answer).collect());
+                    }
+                    _ => {
+                        // EXE 0xA31DA: number of copies, 0..999
+                        let head = assets.text(0xA31DA);
+                        let cut = head.windows(2).position(|w| w == b"%a").unwrap_or(head.len());
+                        f.raw(&head[..cut]).raw(b"$Z$L");
+                        f.digits(self.amount.min(999), 3, Field::Amount).txt(" Stück ").raw(b"$N");
+                        f.item(t("Drucken lassen"), Action::Answer(self.amount.min(999)));
+                    }
+                }
+            }
+            _ => unknown_question(f, q),
+        }
+    }
+
+    /// Sub-plot questions of society: concert, wager, robbers, lecture, seminar, cards, wedding speech, revolt, regatta.
+    fn plot_question_society(&self, assets: &Assets, f: &mut Form, q: &mad_sim::Ask) {
+        use mad_sim::Ask;
+        match *q {
+            Ask::Plot { kind: 42, arg, arg2, .. } => {
+                // church seminar offer (rules-13 §2.10): EXE 0x892D7; arg2 = title | city << 4 | season << 8
+                let title = assets.name_table((0xB4E98, 4)).get((arg2 & 15) as usize % 4).cloned().unwrap_or_default();
+                let season = assets.name_table((0xB715C, 4)).get((arg2 >> 8 & 3) as usize).cloned().unwrap_or_default();
+                let city = self.loc(((arg2 >> 4) & 15) as u8 % 10).to_string();
+                let src = super::super::subst(&super::super::subst_seq(&assets.text(0x892D7), b"%s", &[t(&title), t(&season), t(&city)]), b"%d", &t(&dotted(arg)));
+                f.inline(&src, vec![Action::Answer(0), Action::Answer(1)]);
             }
             Ask::Plot { kind: 49, step: 10, arg, arg2 } => {
                 // regatta bribe (rules-13 §2.17): EXE 0xA575D with the official (arg) and his favour word 0xB6B28[arg2];
@@ -589,30 +711,6 @@ impl Game {
                     }
                 }
             }
-            Ask::Plot { kind: 44, arg, arg2, .. } => {
-                // topple contract (rules-13 §2.12): EXE 0xA6B65; arg = reward, arg2 = target | figure << 8 | counter << 12
-                let (x, figure, c) = ((arg2 & 255) as u8, ((arg2 >> 8) & 15) as usize, (arg2 >> 12) & 15);
-                let me = self.me().unwrap_or(0) as u8;
-                let fig = assets.name_table((0xB6C84, 3)).get(figure % 3).cloned().unwrap_or_default();
-                let poss = assets.name_table((0xB6C90, 2)).get((self.st.persons[x as usize].gender() & 1) as usize).cloned().unwrap_or_default();
-                let s = super::super::subst(&super::super::subst(&assets.text(0xA6B65), b"%1N0", &t(&self.pref(me, 1, 0))), b"%1N5", &t(&self.pref(x, 1, 5)));
-                let s = super::super::subst_seq(&s, b"%s", &[t(&fig), t(&poss)]);
-                let s = super::super::subst(&super::super::subst(&s, b"%l", &t(&(self.st.year as i32 + 3 + c).to_string())), b"%d", &t(&dotted(arg)));
-                f.inline(&s, vec![Action::Answer(0), Action::Answer(1)]);
-            }
-            Ask::Plot { kind: 47, arg, arg2, .. } => {
-                // sales contract (rules-13 §2.15): EXE 0xA7495; arg = penalty, arg2 = c | city << 3 | good << 7 | name << 11 | adj << 18 | Q << 20
-                let (c, city, g, name, adj, q) = (arg2 & 7, (arg2 >> 3) & 15, ((arg2 >> 7) & 15) as u8, (arg2 >> 11) & 127, (arg2 >> 18) & 3, (arg2 >> 20) & 1023);
-                let price = if (g as usize) < 15 { self.st.cities[(city as usize).min(9)].price(g as usize) as i32 } else { 0 };
-                let y = q * price / 2;
-                let adjective = assets.name_table((0xB6D44, 4)).get(adj as usize).cloned().unwrap_or_default();
-                let first = assets.name_table((0xB4FB8, 117)).get(name as usize).cloned().unwrap_or_default();
-                let cname = t(self.loc(city as u8));
-                let s = super::super::subst_seq(&assets.text(0xA7495), b"%s", &[t(&adjective), t(&first), cname.clone(), cname, t(self.good(g))]);
-                let s = super::super::subst(&s, b"%w", &t(&c.to_string()));
-                let s = super::super::subst_seq(&s, b"%d", &[t(&q.to_string()), t(&y.to_string()), t(&arg.to_string())]);
-                f.inline(&s, vec![Action::Answer(0), Action::Answer(1)]);
-            }
             Ask::Plot { kind: 45, step, arg, arg2 } => {
                 // wedding speech (rules-13 §2.13). Step 0: arg = x | county << 8. Step 10: arg = 3 fees (9 bits each),
                 // arg2 = x | (rank | grade << 2) of the three monks (5 bits each) from bit 8
@@ -654,44 +752,6 @@ impl Game {
                     f.raw(&super::super::subst(&head[..cut], b"%d", &t(&dotted(arg)))).raw(b"$Z$L");
                     f.digits(self.amount.min(arg as u32), 3, Field::Amount).txt(" Söldner!").raw(b"$N");
                     f.item(t("Entsenden"), Action::Answer(self.amount.min(arg as u32)));
-                }
-            }
-            Ask::Plot { kind: 34, step: 10, arg, arg2 } => {
-                // trade expedition (rules-13 §2.3): one window for carts and escort, both answers at once;
-                // arg = free carts, arg2 = destination | W << 4 | M << 14
-                let dest = assets.name_table((0xB6C44, 7)).get((arg2 & 15) as usize % 7).cloned().unwrap_or_default();
-                let (w, m) = ((arg2 >> 4) & 1023, (arg2 >> 14) & 1023);
-                let mut head = super::super::subst(&super::super::subst_seq(&assets.text(0xAA65D), b"%d", &[t(&w.to_string()), t(&m.to_string())]), b"%s", &t(&dest));
-                let body = assets.text(0xAA710);
-                let cut = body.windows(2).position(|w| w == b"%a").unwrap_or(body.len());
-                head.extend(super::super::subst(&body[..cut], b"%d", &t(&dotted(arg))));
-                f.raw(&head).raw(b"$Z$L");
-                let (n, soldiers) = (self.amount.min(arg as u32), self.bribe);
-                f.digits(n, 3, Field::Amount).txt(" Fuhrwerke mit ");
-                f.digits(soldiers, 4, Field::Bribe).txt(&format!(" Söldnern als Eskorte. Eure Kosten: {} Taler.", 100 * n + 200 * soldiers)).raw(b"$Z$C");
-                f.item(t("Losschicken"), Action::AnswerPair(n, soldiers));
-            }
-            Ask::Plot { kind: 34, .. } => {
-                f.txt("");
-            }
-            Ask::Plot { kind: 39, step, arg, .. } => {
-                // cartwright cartel (rules-13 §2.7): step 0 arg = city | figure << 4 | time << 6; step 1 arg = yearly price
-                if step == 0 {
-                    let city = t(self.loc((arg & 15) as u8 % 10));
-                    let figure = assets.name_table((0xB4D58, 3)).get(((arg >> 4) & 3) as usize % 3).cloned().unwrap_or_default();
-                    let time = assets.name_table((0xB4D4C, 3)).get(((arg >> 6) & 3) as usize % 3).cloned().unwrap_or_default();
-                    let me = self.me().unwrap_or(0) as u8;
-                    let s = super::super::subst_seq(&assets.text(0x88BB5), b"%s", &[city, t(&time), t(&figure)]);
-                    f.inline(&super::super::subst(&s, b"%1N1", &t(&self.pref(me, 1, 1))), vec![Action::Answer(0), Action::Answer(1)]);
-                } else {
-                    // EXE 0x88E20: rent for 0..10 years (digit field) or shout "Betrüger!"
-                    let head = assets.text(0x88E20);
-                    let cut = head.windows(2).position(|w| w == b"%a").unwrap_or(head.len());
-                    f.raw(&super::super::subst(&head[..cut], b"%d", &t(&dotted(arg)))).raw(b"$Z$L");
-                    let y = self.amount.min(10);
-                    f.item(t("Den Service"), Action::Answer(y)).raw(b" ");
-                    f.digits(y, 2, Field::Amount).txt(if y == 1 { " Jahr" } else { " Jahre" }).txt(" mieten oder").raw(b"$N");
-                    f.item(t("laut >Betrüger!< rufen"), Action::Answer(0));
                 }
             }
             Ask::Plot { kind: 40, step, arg, arg2 } => {
@@ -758,48 +818,6 @@ impl Game {
                 let line = super::super::subst_seq(&assets.text(0x9499C), b"%s", &[t(&nt(0xB564C, 4, greet)), t(&claim)]);
                 let line = super::super::subst(&line, b"%d", &t(&dotted(arg)));
                 f.inline(&[intro, line].concat(), vec![Action::Answer(0), Action::Answer(1)]);
-            }
-            Ask::Plot { kind: 33, step, arg, arg2 } => {
-                // book publishing (rules-13 §2.2)
-                let nt = |addr: u32, n: usize, i: i32| assets.name_table((addr, n)).get(i as usize % n).cloned().unwrap_or_default();
-                let me = self.me().unwrap_or(0);
-                match step {
-                    0 => {
-                        // EXE 0x9CA0E: arg = name | profession << 7 | dress << 12 | season << 13
-                        let (name, prof, dress, season) = (arg & 127, (arg >> 7) & 31, (arg >> 12) & 1, (arg >> 13) & 3);
-                        let s = super::super::subst_seq(&assets.text(0x9CA0E), b"%s", &[t(&nt(0xB6028, 4, season)), t(&nt(0xB6038, 2, dress)), t(&nt(0xB4FB8, 117, name)), t(&nt(0xB596C, 32, prof))]);
-                        f.inline(&s, vec![Action::Answer(0), Action::Answer(1)]);
-                    }
-                    1 => {
-                        // EXE 0x9CBE7: arg = price, arg2 = book | grade << 6 | place << 10 | name << 11
-                        let (book, grade, place, name) = (arg2 & 63, (arg2 >> 6) & 15, (arg2 >> 10) & 1, (arg2 >> 11) & 127);
-                        let parts = [t(&self.st.name_str(self.st.persons[me].name() as usize)), t(&nt(0xB6048, 2, place)), t(&nt(0xB5530, 49, book)), t(&nt(0xB6050, 11, grade)), t(&nt(0xB4FB8, 117, name))];
-                        let s = super::super::subst(&super::super::subst_seq(&assets.text(0x9CBE7), b"%s", &parts), b"%d", &t(&dotted(arg)));
-                        f.inline(&s, vec![Action::Answer(0), Action::Answer(1)]);
-                    }
-                    10 => {
-                        // EXE 0xA308B and the offer format 0xA3124; arg = three qualities (4 bits each), arg2 = book | grade << 6
-                        let (book, grade) = (arg2 & 63, (arg2 >> 6) & 15);
-                        let mut s = super::super::subst_seq(&assets.text(0xA308B), b"%s", &[t(&nt(0xB5530, 49, book)), t(&nt(0xB6050, 11, grade))]);
-                        for k in 0..3 {
-                            let q = (arg >> (4 * k)) & 15;
-                            let line = super::super::subst_seq(&assets.text(0xA3124), b"%s", &[
-                                t(&nt(0xB68BC, 2, q >> 3 & 1)), t(&nt(0xB68A4, 2, q >> 2 & 1)), t(&nt(0xB68AC, 2, q >> 1 & 1)), t(&nt(0xB68B4, 2, q & 1)),
-                            ]);
-                            let line = super::super::subst(&line, b"%d", &t(&dotted(q + 5)));
-                            s = super::super::subst_seq_first_one(&s, &line);
-                        }
-                        f.inline(&s, (0..3).map(Action::Answer).collect());
-                    }
-                    _ => {
-                        // EXE 0xA31DA: number of copies, 0..999
-                        let head = assets.text(0xA31DA);
-                        let cut = head.windows(2).position(|w| w == b"%a").unwrap_or(head.len());
-                        f.raw(&head[..cut]).raw(b"$Z$L");
-                        f.digits(self.amount.min(999), 3, Field::Amount).txt(" Stück ").raw(b"$N");
-                        f.item(t("Drucken lassen"), Action::Answer(self.amount.min(999)));
-                    }
-                }
             }
             Ask::Plot { kind: 38, step, arg, arg2 } => {
                 // robbers' raid on a count's silver (rules-13 §2.6)

@@ -312,6 +312,41 @@ impl Game {
                 self.open(ctx.assets, m);
             }
             Action::Open(m) => self.open(ctx.assets, m),
+            a @ (Action::Recruit(..) | Action::Dismiss(..) | Action::Fortify(..) | Action::Manoeuvre(..)) => return self.act_troops(a, ctx),
+            Action::Sim(cmd, then) => {
+                // church bells after a donation or candle (0x49), the organ for an indulgence (0x4A)
+                match cmd {
+                    Command::Candles | Command::Alms => self.sounds.push(0x49),
+                    // formats §10.6: leaving the church closes the church screen
+                    Command::LeaveChurch => self.room = None,
+                    Command::Indulgence => {
+                        self.sounds.push(0x4A);
+                        // rules-04b Ablass: the human then gets 0xACF03 in a box (160, 160, 320, 160)
+                        self.popups.push_back(Form::new(&ctx.assets.text(0xACF03)).popup_at([160, 160, 320, 160]));
+                    }
+                    // rules-12 §3.8: the human's success box 2407 (the second-mistress box 2404 is the menu's)
+                    Command::TakeMistress => self.popups.push_back(Form::new(&ctx.assets.text_id(2407)).popup_at([160, 140, 320, 200])),
+                    _ => {}
+                }
+                self.sim(ctx.assets, cmd);
+                if let Some(m) = then {
+                    self.open(ctx.assets, m);
+                }
+            }
+            a @ (Action::Spied(..) | Action::Medicus | Action::Blackmail(..) | Action::Evidence(..) | Action::Sabotage(..)) => return self.act_backroom(a, ctx),
+            a @ (Action::Priv(..) | Action::PrivView(..) | Action::PrivPage | Action::PrivHolder(..)) => return self.act_priv(a, ctx),
+            a @ Action::Opt(..) => return self.act_opt(a, ctx),
+            Action::Step(..) | Action::ToggleOrder(..) => unreachable!("handled by click_form"),
+            a @ (Action::Save(..) | Action::SaveName(..) | Action::Load(..)) => return self.act_saves(a, ctx),
+            a @ (Action::AnswerPair(..) | Action::Answer(..) | Action::WithSel(..)) => return self.act_answer(a, ctx),
+            Action::Select(_) | Action::Inert => unreachable!("returned above"),
+        }
+        Next::Stay
+    }
+
+    /// Troops: recruiting, dismissing, fortifying and the manoeuvre.
+    fn act_troops(&mut self, a: Action, ctx: &mut Ctx) -> Next {
+        match a {
             Action::Recruit(p, amount) => {
                 self.sim(ctx.assets, Command::Recruit { prop: p as u8, money: amount });
                 self.amount = 0;
@@ -333,50 +368,14 @@ impl Game {
                 self.popups.push_front(Form::new(&subst(&ctx.assets.text(msg), b"%s", &t(&names[k]))).popup(ctx.assets, 140, 360, None));
                 self.open(ctx.assets, Menu::Manoeuvre(p));
             }
-            Action::Sim(cmd, then) => {
-                // church bells after a donation or candle (0x49), the organ for an indulgence (0x4A)
-                match cmd {
-                    Command::Candles | Command::Alms => self.sounds.push(0x49),
-                    // formats §10.6: leaving the church closes the church screen
-                    Command::LeaveChurch => self.room = None,
-                    Command::Indulgence => {
-                        self.sounds.push(0x4A);
-                        // rules-04b Ablass: the human then gets 0xACF03 in a box (160, 160, 320, 160)
-                        self.popups.push_back(Form::new(&ctx.assets.text(0xACF03)).popup_at([160, 160, 320, 160]));
-                    }
-                    // rules-12 §3.8: the human's success box 2407 (the second-mistress box 2404 is the menu's)
-                    Command::TakeMistress => self.popups.push_back(Form::new(&ctx.assets.text_id(2407)).popup_at([160, 140, 320, 200])),
-                    _ => {}
-                }
-                self.sim(ctx.assets, cmd);
-                if let Some(m) = then {
-                    self.open(ctx.assets, m);
-                }
-            }
-            Action::Spied(target, price) => {
-                let Some(me) = self.me() else { return Next::Stay };
-                let name = self.person_name(target);
-                let first = self.first_name(target as usize);
-                let genitive = if first.ends_with(['s', 'z', 'x']) { format!("{first}'") } else { format!("{first}s") };
-                let Some(i) = self.st.spy_contract(me, target as usize) else {
-                    self.sim(ctx.assets, Command::Spies { target, price });
-                    // the yearly cost is a third of the tree price (rules-04 §3.2; live A/B)
-                    let src = subst(&subst(&ctx.assets.text(0xBC904), b"%3N1", &t(&self.pref(target, 3, 1))), b"%d", dotted(price / 3).as_bytes());
-                    self.popups.push_front(Form::new(&src).popup(ctx.assets, 120, 400, None));
-                    return Next::Stay;
-                };
-                // A contract exists: the EXE's menus for a running (0xBC7E8) or paused (0xBC840) one.
-                let toggle = Action::Sim(Command::Spies { target, price: 0 }, None);
-                let (src, acts) = if self.st.heap.recs[i][9] != 0 {
-                    (ctx.assets.text(0xBC7E8), vec![Action::Evidence(target), toggle, Action::Close])
-                } else {
-                    (ctx.assets.text(0xBC840), vec![toggle, Action::Evidence(target), Action::Sim(Command::CancelSpies { target }, None), Action::Close])
-                };
-                let src = subst(&subst(&src, b"%4N3", &t(&name)), b"%2N1", &t(&genitive));
-                let mut f = Form::new(b"");
-                f.inline(&src, acts);
-                self.popups.push_front(f.popup(ctx.assets, 120, 400, None));
-            }
+            _ => unreachable!("dispatched by `act_now`"),
+        }
+        Next::Stay
+    }
+
+    /// Privileges: the view, the dialogs and the holder pages.
+    fn act_priv(&mut self, a: Action, ctx: &mut Ctx) -> Next {
+        match a {
             Action::PrivView(code) => {
                 let holder = self.priv_holder_of();
                 self.sim(ctx.assets, Command::PrivilegeView { holder: holder as u8, code });
@@ -418,6 +417,38 @@ impl Game {
                 (self.priv_holder, self.priv_page) = (x, 0);
                 self.reopen(ctx.assets, Menu::Privileges);
             }
+            _ => unreachable!("dispatched by `act_now`"),
+        }
+        Next::Stay
+    }
+
+    /// The back room: spies, the medicus, blackmail, evidence and sabotage.
+    fn act_backroom(&mut self, a: Action, ctx: &mut Ctx) -> Next {
+        match a {
+            Action::Spied(target, price) => {
+                let Some(me) = self.me() else { return Next::Stay };
+                let name = self.person_name(target);
+                let first = self.first_name(target as usize);
+                let genitive = if first.ends_with(['s', 'z', 'x']) { format!("{first}'") } else { format!("{first}s") };
+                let Some(i) = self.st.spy_contract(me, target as usize) else {
+                    self.sim(ctx.assets, Command::Spies { target, price });
+                    // the yearly cost is a third of the tree price (rules-04 §3.2; live A/B)
+                    let src = subst(&subst(&ctx.assets.text(0xBC904), b"%3N1", &t(&self.pref(target, 3, 1))), b"%d", dotted(price / 3).as_bytes());
+                    self.popups.push_front(Form::new(&src).popup(ctx.assets, 120, 400, None));
+                    return Next::Stay;
+                };
+                // A contract exists: the EXE's menus for a running (0xBC7E8) or paused (0xBC840) one.
+                let toggle = Action::Sim(Command::Spies { target, price: 0 }, None);
+                let (src, acts) = if self.st.heap.recs[i][9] != 0 {
+                    (ctx.assets.text(0xBC7E8), vec![Action::Evidence(target), toggle, Action::Close])
+                } else {
+                    (ctx.assets.text(0xBC840), vec![toggle, Action::Evidence(target), Action::Sim(Command::CancelSpies { target }, None), Action::Close])
+                };
+                let src = subst(&subst(&src, b"%4N3", &t(&name)), b"%2N1", &t(&genitive));
+                let mut f = Form::new(b"");
+                f.inline(&src, acts);
+                self.popups.push_front(f.popup(ctx.assets, 120, 400, None));
+            }
             Action::Medicus => {
                 let Some(me) = self.me() else { return Next::Stay };
                 let level = 11 - (self.st.persons[me].life() as usize / 2).min(11);
@@ -458,6 +489,14 @@ impl Game {
                 f.inline(&src, acts);
                 self.popups.push_front(f.popup(ctx.assets, 120, 400, None));
             }
+            _ => unreachable!("dispatched by `act_now`"),
+        }
+        Next::Stay
+    }
+
+    /// The option windows: game options and our Extras.
+    fn act_opt(&mut self, a: Action, ctx: &mut Ctx) -> Next {
+        match a {
             Action::Opt(o, m) => {
                 let mut failed = None;
                 match o {
@@ -532,7 +571,14 @@ impl Game {
                     self.popups.push_front(write_failed(ctx.assets, &e));
                 }
             }
-            Action::Step(..) | Action::ToggleOrder(..) => unreachable!("handled by click_form"),
+            _ => unreachable!("dispatched by `act_now`"),
+        }
+        Next::Stay
+    }
+
+    /// Saving and loading.
+    fn act_saves(&mut self, a: Action, ctx: &mut Ctx) -> Next {
+        match a {
             Action::SaveName(k) => {
                 (self.save_edit, self.entry) = (Some(k), TextEntry { buf: vec![], max: 30 });
                 self.open(ctx.assets, Menu::Save);
@@ -553,13 +599,20 @@ impl Game {
                 Ok(g) => return Next::Go(Box::new(g)),
                 Err(e) => self.info(ctx.assets, &e),
             },
+            _ => unreachable!("dispatched by `act_now`"),
+        }
+        Next::Stay
+    }
+
+    /// Answers to the sim's questions and choices from a list.
+    fn act_answer(&mut self, a: Action, ctx: &mut Ctx) -> Next {
+        match a {
             Action::AnswerPair(a, b) => {
                 if let Some(Pending { cmd, mut answers, .. }) = self.pending.take() {
                     answers.extend([a, b]);
                     self.run_cmd(ctx.assets, cmd, answers);
                 }
             }
-            Action::Select(_) | Action::Inert => unreachable!("returned above"),
             Action::WithSel(acts, _) => {
                 let Some(k) = self.sel.take() else { return Next::Stay };
                 if let Some(a) = acts.get(k as usize).cloned() {
@@ -598,6 +651,7 @@ impl Game {
                     }
                 }
             }
+            _ => unreachable!("dispatched by `act_now`"),
         }
         Next::Stay
     }
