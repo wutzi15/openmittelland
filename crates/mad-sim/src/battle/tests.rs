@@ -149,3 +149,26 @@ fn rules73_s3_2_walk_roll_in_esc_mode() {
     want.n(100);
     assert_eq!((r.s, (b.men[0].x, b.men[0].y)), (want.s, dest));
 }
+
+/// rules-73 §3.1: a recorded fight marks its sound points (strikes, walks, a fall end per finished fall) without a
+/// single extra draw: the RNG ends where the unrecorded (ESC-mode) fight ends.
+#[test]
+fn rules73_s3_1_sound_points_draw_nothing() {
+    let run = |record: bool| {
+        let mut b = Battle::new(0, &field());
+        b.record = record;
+        b.deploy(0, 5, 0, 0, 0, 80);
+        b.deploy(5, 5, 1, 1, 0, 30);
+        let mut rng = Rng::new(3);
+        b.fight(&mut rng);
+        let fx: Vec<Fx> = b.trace.iter().flat_map(|s| s.fx.iter().copied()).collect();
+        (rng.s, fx, b.men.iter().filter(|m| m.fallen || m.captured).count())
+    };
+    let (plain, none, _) = run(false);
+    let (shown, fx, fell) = run(true);
+    assert_eq!((plain, none.len()), (shown, 0));
+    let n = |f: fn(&Fx) -> bool| fx.iter().filter(|x| f(x)).count();
+    assert!(n(|f| matches!(f, Fx::Strike(_))) > 0 && n(|f| *f == Fx::Walk) > 0, "{fx:?}");
+    let ends = n(|f| *f == Fx::FallEnd);
+    assert!(ends > 0 && ends <= fell, "{ends} fall ends, {fell} fallen");
+}

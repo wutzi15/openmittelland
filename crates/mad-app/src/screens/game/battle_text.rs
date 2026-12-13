@@ -5,22 +5,39 @@ use super::*;
 impl Game {
     /// A side's tactics hotkey (rules-44 §2): the menu opens when the activation on screen ends. That question is
     /// either the one the game holds at, or an earlier one: then the fight is computed again up to it.
+    /// A second side's press while a menu is queued (rules-73 §3.3) opens its own menu right after, in press order.
     pub(super) fn battle_hotkey(&mut self, assets: &Assets, part: u8) {
-        let Some(Popup::Battle(v)) = self.popups.iter_mut().find(|p| matches!(p, Popup::Battle(v) if v.live)) else { return };
         let Some(Pending { cmd, answers, ask }) = self.pending.take() else { return };
-        match v.rewind(part) {
-            None => {
-                let Ask::Tactics { person, .. } = &ask else { unreachable!() };
-                let name = self.person_name(*person);
-                if let Some(Popup::Battle(v)) = self.popups.iter_mut().find(|p| matches!(p, Popup::Battle(v) if v.live)) {
-                    v.open_menu(&ask, name);
-                }
-                self.pending = Some(Pending { cmd, answers, ask });
+        let Ask::Tactics { person, .. } = &ask else { unreachable!() };
+        let name = self.person_name(*person);
+        let Some(Popup::Battle(v)) = self.popups.iter_mut().find(|p| matches!(p, Popup::Battle(v) if v.live)) else {
+            self.pending = Some(Pending { cmd, answers, ask });
+            return;
+        };
+        match v.press(part) {
+            battle::Press::Drop => {}
+            battle::Press::Open => v.open_menu(&ask, name),
+            // the sim asks the attacker first; a later question is one more stop, an earlier one is asked once the
+            // queued menu is answered (`tactic_answer`)
+            battle::Press::Also(at) if at > answers.len() => self.tactic_stop.push(at),
+            battle::Press::Also(at) => self.tactic_back = Some(at),
+            battle::Press::Rewind(at) => {
+                self.tactic_stop = vec![at];
+                return self.run_cmd(assets, cmd, answers[..at].to_vec());
             }
-            Some(at) => {
-                self.tactic_stop = Some(at);
-                self.run_cmd(assets, cmd, answers[..at].to_vec());
-            }
+        }
+        self.pending = Some(Pending { cmd, answers, ask });
+    }
+
+    /// The answers after a tactic menu's answer was pushed: an earlier question of the same activation pressed later
+    /// is asked next with this answer held back, and the held answer follows that question's answer.
+    pub(super) fn tactic_answer(&mut self, answers: &mut Vec<u32>) {
+        if let Some(h) = self.tactic_held.take() {
+            answers.push(h);
+        } else if let Some(b) = self.tactic_back.take() {
+            self.tactic_held = answers.pop();
+            answers.truncate(b);
+            self.tactic_stop = vec![b];
         }
     }
 

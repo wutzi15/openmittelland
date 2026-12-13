@@ -24,12 +24,14 @@ pub struct Audio {
     /// master levels of the Musik screen, CONFIG 0x195 / 0x194 over 127 (rules-44 §1.2: the SB mixer's FM and voice)
     music_vol: f32,
     fx_vol: f32,
+    /// samples bound to a scene (the debtors' tower ambience), stopped when it closes (rules-73 §2 step 6)
+    scene: Vec<Player>,
 }
 
 impl Audio {
     pub fn new(enabled: bool) -> Self {
         let out = enabled.then(DeviceSinkBuilder::open_default_sink).and_then(|r| r.map_err(|e| eprintln!("audio: {e}")).ok());
-        Self { out, music: None, song: None, missing: None, want: None, midi: None, use_midi: false, music_vol: 1.0, fx_vol: 1.0 }
+        Self { out, music: None, song: None, missing: None, want: None, midi: None, use_midi: false, music_vol: 1.0, fx_vol: 1.0, scene: vec![] }
     }
 
     /// Music and digital (samples and speech) master levels, 0..127 as stored in CONFIG.DAT.
@@ -124,6 +126,26 @@ impl Audio {
             Ok(s) => out.mixer().add(s.amplify(self.fx_vol)),
             Err(e) => eprintln!("wav: {e}"),
         }
+    }
+
+    /// A WAV on a voice of its own that `stop_scene` ends; voices overlap freely (mode 3).
+    pub fn play_scene_wav(&mut self, wav: Vec<u8>) {
+        let Some(out) = &self.out else { return };
+        match Decoder::try_from(Cursor::new(wav)) {
+            Ok(s) => {
+                self.scene.retain(|p| !p.empty());
+                let p = Player::connect_new(out.mixer());
+                p.set_volume(self.fx_vol);
+                p.append(s);
+                self.scene.push(p);
+            }
+            Err(e) => eprintln!("wav: {e}"),
+        }
+    }
+
+    /// Stops the scene's samples (dropping a player stops it).
+    pub fn stop_scene(&mut self) {
+        self.scene.clear();
     }
 }
 

@@ -3,13 +3,11 @@
 //! All units are computer-controlled (the original's ESC mode), and only ESC-mode RNG draws are
 //! made (rules-07 §5.11 recommendation): presentation-only `rand` calls are skipped.
 //!
-//! Display-only draws (rules-73 §3.1, the [disp] entries) are the sample picks; an app that wants the original's
-//! sound choice draws them from its own RNG, never from `State::rng`, at these points of a frame (`advance`):
-//! cannon fired `rand(6)` (step logic, after the scatter); walk frames 2 and 5 `rand(6)` when the shared walk roll
-//! `rand(100)` (drawn here) is below 60; strike frame 3, parry frame 3, operate-cannon frame 5, bomb laid (frame 6)
-//! and the hit splash `rand(9)` ([`Fx::Hit`]); an explosion's two `rand(6)` around its shared `rand(100)`
-//! ([`Fx::Explosion`]); the end of a fall `rand(2)`. Everything else, including the walk and explosion
-//! `rand(100)`, the ambience and the music groups, is drawn in both modes and stays here.
+//! Display-only draws (rules-73 §3.1, the [disp] entries) are the sample picks; the trace marks each point with an
+//! [`Fx`] in frame order (cannon fired, walk frames 2 and 5 when the shared walk roll is below 60, strike and parry
+//! frame 3, operate-cannon frame 5, bomb laid, hit, explosion with the outcome of its shared `rand(100)`, end of a
+//! fall) and the app draws the picks from its own RNG, never from `State::rng`. Everything else, including the walk
+//! and explosion `rand(100)`, the ambience and the music groups, is drawn in both modes and stays here.
 
 use crate::rng::Rng;
 
@@ -225,15 +223,30 @@ pub struct SnapObj {
     pub part: u8,
 }
 
-/// A sound-worthy moment of a frame that is not visible in the positions (presentation only).
+/// A sound point of a frame (presentation only, rules-73 §3.1), in the frame's order; the app draws each one's
+/// display-only sample pick from its own RNG.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fx {
-    /// a man took damage (scream)
+    /// a man took damage (scream, `0x39 + rand(9)`)
     Hit,
-    /// a bomb or cannon ball exploded
-    Explosion,
+    /// a bomb or cannon ball exploded (`0x33 + rand(6)`); `again`: the shared `rand(100)` was below 90, a second report
+    Explosion { again: bool },
     /// the crowd/wind ambience roll fired (rules-07 §5.11)
     Ambience,
+    /// a cannon fired (step logic, after the scatter: `0x33 + rand(6)`)
+    Fire,
+    /// walk frame 2 or 5 with the shared walk roll below 60 (`0x59 + rand(6)`)
+    Walk,
+    /// strike frame 3 of a man of this type
+    Strike(u8),
+    /// parry frame 3 of a man of this type
+    Parry(u8),
+    /// operate-cannon frame 5 (`0x58 + rand(1)`)
+    Operate,
+    /// a bomb laid, lay frame 6 (`0x58 + rand(1)`)
+    Bomb,
+    /// the end of a fall, death or capture (`0x43 + rand(2)`)
+    FallEnd,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -506,12 +519,30 @@ impl Battle {
                 E::M(i) => {
                     let m = &mut self.men[i];
                     // rules-40 §39: walk-sound roll at walk frames 2 and 5, in ESC mode too
-                    if m.state == 3 && matches!(m.frame_idx, 2 | 5) {
-                        rng.n(100);
-                    }
+                    let walk = m.state == 3 && matches!(m.frame_idx, 2 | 5) && rng.n(100) < 60;
+                    // rules-73 §3.1 P2 a: the state sounds by the frame index before the increment, only while it
+                    // is below the animation length
+                    let sound = match (m.state, m.frame_idx) {
+                        _ if m.typ >= 12 || m.frame_idx >= ANIM[m.typ as usize][m.state as usize % 7] => None,
+                        (3, _) if walk => Some(Fx::Walk),
+                        (1, 3) => Some(Fx::Strike(m.typ)),
+                        (2, 3) => Some(Fx::Parry(m.typ)),
+                        (5, 5) => Some(Fx::Operate),
+                        _ => None,
+                    };
                     m.frame_idx += 1;
                     m.frames -= 1;
-                    if m.state == 6 && m.frame_idx == 6 {
+                    let (state, idx6, fall_end) = (m.state, m.frame_idx == 6, m.frames == 0 && m.state == 4);
+                    if let Some(f) = sound {
+                        self.fx(f);
+                    }
+                    // the end of a fall (death or capture), after the body is stamped into the background
+                    if fall_end {
+                        self.fx(Fx::FallEnd);
+                    }
+                    if state == 6 && idx6 {
+                        self.fx(Fx::Bomb);
+                        let m = &self.men[i];
                         // facing is not tracked; 18 vs 19 only picks the sprite, both behave the same
                         let (x, y, p, s) = (m.x, m.y, m.part, m.side);
                         let b = self.add_obj(19, x, y, p, s, 18);

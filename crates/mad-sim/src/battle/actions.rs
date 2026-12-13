@@ -460,6 +460,7 @@ impl Battle {
             let fl = ((24 * (cx - tx).abs()).max(12 * (cy - ty).abs()) / 10).max(1);
             let b = self.add_obj(17, cx, cy, me.part, me.side, fl);
             self.objs[b].target = (tx, ty);
+            self.fx(Fx::Fire);
         }
     }
 
@@ -497,7 +498,6 @@ impl Battle {
     // ---- explosions (§5.13) ----
 
     pub(super) fn explode(&mut self, o: usize, rng: &mut Rng) {
-        self.fx(Fx::Explosion);
         if self.objs[o].typ == 17 {
             let (tx, ty) = self.objs[o].target;
             self.objs[o].x = tx;
@@ -509,7 +509,9 @@ impl Battle {
         } else {
             self.objs[o].typ = 13;
         }
-        rng.n(100);
+        // the shared roll of the second report (rules-73 §3.1)
+        let again = rng.n(100) < 90;
+        self.fx(Fx::Explosion { again });
         // rules-40 §38: table value 8 + 1.
         self.objs[o].frames = 9;
         self.objs[o].frame_idx = 0;

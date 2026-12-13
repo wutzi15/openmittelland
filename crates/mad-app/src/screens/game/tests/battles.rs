@@ -1,5 +1,48 @@
 use super::*;
 
+/// rules-73 §4: the trade map is built again after a branch screen and rolls its music group 0x19 (one `rand(9)`)
+/// each time; leaving a branch opened from elsewhere draws nothing.
+#[test]
+fn real_rules73_s4_map_rebuild_music() {
+    let Some(assets) = test_assets() else { return };
+    let mut audio = crate::audio::Audio::new(false);
+    let mut ctx = ctx_for(&assets, &mut audio);
+    let mut g = Game::start(&assets, State::new_game(9, 3, &[mad_sim::world::HumanSetup::test(4)]).unwrap());
+    g.popups.clear();
+    let b = g.st.props_of(g.me().unwrap(), mad_sim::state::KIND_BRANCH).next().unwrap();
+    let esc = Input { events: vec![Event::Key(Key::Escape)], ..Default::default() };
+    for (room, draws) in [(Some(Room::Handel), 1), (None, 0)] {
+        (g.room, g.branch) = (room, Some(b));
+        g.update(&mut ctx, &Input::default(), 10);
+        let mut want = g.st.rng;
+        for _ in 0..draws {
+            want.n(9);
+        }
+        g.update(&mut ctx, &esc, 10);
+        assert_eq!((g.branch, g.room, g.st.rng), (None, room, want));
+    }
+}
+
+/// rules-73 §3.3: the defender pressed first, the attacker second in the same activation (questions 7 and 6): the
+/// defender's menu is answered first and held back, the attacker's question is asked next, then both answers go to
+/// the sim in its own order.
+#[test]
+fn real_rules73_s3_3_press_order() {
+    let Some(assets) = test_assets() else { return };
+    let mut g = Game::start(&assets, State::new_game(9, 3, &[mad_sim::world::HumanSetup::test(4)]).unwrap());
+    g.tactic_back = Some(6);
+    let mut answers = vec![0, 0, 0, 0, 0, 0, 0, 0x21];
+    g.tactic_answer(&mut answers);
+    assert_eq!((answers.len(), g.tactic_stop.clone(), g.tactic_held), (6, vec![6], Some(0x21)));
+    answers.push(0x13);
+    g.tactic_answer(&mut answers);
+    assert_eq!(answers[6..], [0x13, 0x21]);
+    assert_eq!((g.tactic_back, g.tactic_held), (None, None));
+    // nothing queued: the answer stands alone
+    g.tactic_answer(&mut answers);
+    assert_eq!(answers.len(), 8);
+}
+
 /// rules-50 §1.1: raid captions (codes 0..3) name the shipment's two places in line 1 and leave no `%`.
 #[test]
 fn raid_intro_captions() {

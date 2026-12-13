@@ -155,8 +155,44 @@ impl Game {
         false
     }
 
+    /// The debtors' tower picture waiting for a mouse button (not the mission replay's caption in its box at x 80).
+    pub(super) fn tower_waits(&self) -> bool {
+        matches!(self.popups.front(), Some(Popup::Scene { pic: 0xB9, boxes }) if boxes[0].0[0] != 80)
+    }
+
+    /// The tower ambience (rules-73 §2 step 5): once per BIOS tick (54.9 ms) of waiting, `rand(100) < 2` plays one of
+    /// 0x54..0x57 and another `rand(100) < 1` 0x85 or 0x86, drawn from the presentation generator (the original
+    /// draws them from the game RNG, a wall-time-dependent count no replay can follow).
+    pub(super) fn tower_tick(&mut self, dt_ms: u32) {
+        if !self.tower_waits() {
+            self.timers.tower = None;
+            return;
+        }
+        let mut t = self.timers.tower.unwrap_or(0) + dt_ms * 10;
+        let rng = &mut self.pres_rng;
+        while t >= 549 {
+            t -= 549;
+            if pres_rand(rng, 100) < 2 {
+                self.ambience.push(0x54 + pres_rand(rng, 4) as u8);
+            }
+            if pres_rand(rng, 100) < 1 {
+                self.ambience.push(0x85 + pres_rand(rng, 2) as u8);
+            }
+        }
+        self.timers.tower = Some(t);
+    }
+
     /// Click and queued effect samples, the front box's speech, scene and room music.
     fn play_audio(&mut self, ctx: &mut Ctx, input: &Input) {
+        // the tower's samples overlap on voices of their own and stop with the picture (step 6)
+        for n in std::mem::take(&mut self.ambience) {
+            if let Some(w) = ctx.assets.sample_wav(n) {
+                ctx.audio.play_scene_wav(w);
+            }
+        }
+        if self.timers.tower.is_none() {
+            ctx.audio.stop_scene();
+        }
         // clicks: left 0x42, other buttons 0x4C; queued effects; scene music
         for e in &input.events {
             match e {
@@ -244,7 +280,8 @@ impl Game {
                         }
                     }
                 }
-                Event::Key(Key::Char(c)) if v.live && !v.menu_open() && !v.caption_open() && side_of(c).is_some() => {
+                // polled while the activation's frames play, also with a menu queued (rules-73 §3.3: one per side)
+                Event::Key(Key::Char(c)) if v.live && !(v.menu_open() && v.done()) && !v.caption_open() && side_of(c).is_some() => {
                     self.battle_hotkey(ctx.assets, side_of(c).unwrap_or(0));
                     return Some(Next::Stay);
                 }
@@ -356,6 +393,8 @@ impl Game {
             Event::Right(..) | Event::Key(Key::Escape) if matches!(self.popups.front(), Some(Popup::Choice { menu: Some(Menu::Question), .. })) => return None,
             // the vote must be made: no way out of the election screen at a prompt (playtest report)
             Event::Right(..) | Event::Key(Key::Escape) if matches!(self.popups.front(), Some(Popup::Election(el)) if el.steps.get(el.pos).is_some_and(|st| st.ask)) => return None,
+            // the tower waits for a mouse button only; keys do nothing (rules-73 §2)
+            Event::Key(Key::Escape) if self.tower_waits() => return None,
             // elsewhere on the election screen a right click turns the step like a left click
             Event::Right(x, y) if matches!(self.popups.front(), Some(Popup::Election(_))) => (x, y),
             Event::Right(..) | Event::Key(Key::Escape) => {
@@ -447,6 +486,7 @@ impl Screen for Game {
         if self.reveal_step(input) {
             return Next::Stay;
         }
+        self.tower_tick(dt_ms);
         self.play_audio(ctx, input);
         if let Some(n) = self.battle_input(ctx, input) {
             return n;
@@ -686,7 +726,14 @@ impl Game {
     /// A click or key on the room or Kontor (no window in front).
     fn handle_room_event(&mut self, ctx: &mut Ctx, e: Event) -> Next {
         match (e, self.branch) {
-            (Event::Right(..) | Event::Key(Key::Escape), Some(_)) => self.branch = None,
+            (Event::Right(..) | Event::Key(Key::Escape), Some(_)) => {
+                self.branch = None;
+                // back on the trade map: the map is built again, with its music roll (rules-73 §4: `music(0x19, 2)`
+                // per map build)
+                if self.room == Some(Room::Handel) {
+                    self.sim(ctx.assets, Command::Music { song: 0x19, mode: 2, coin: false });
+                }
+            }
             // leaving a room: a castle goes back to Söldner & Räuber, the Kreditbuch to the Schreibstube (live A/B)
             (Event::Right(..) | Event::Key(Key::Escape), None) if self.room.is_some() => {
                 self.room = match self.room {

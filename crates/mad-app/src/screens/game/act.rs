@@ -622,6 +622,9 @@ impl Game {
             Action::Answer(v) => {
                 if let Some(Pending { cmd, mut answers, ask }) = self.pending.take() {
                     answers.push(v);
+                    if let Ask::Tactics { .. } = ask {
+                        self.tactic_answer(&mut answers);
+                    }
                     self.church_after(ctx.assets, &ask, v);
                     // a menu printed into the report window (gifts, sub-plots) stays there, the reaction prints right
                     // under it (rules-63 §2, rules-13)

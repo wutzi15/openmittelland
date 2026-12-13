@@ -130,6 +130,13 @@ fn write_failed(assets: &Assets, e: &std::io::Error) -> Popup {
     f.popup(assets, 100, 440, None)
 }
 
+/// `rand(n)` of the presentation generator (an LCG of its own): display-only sound picks, never from the sim's RNG,
+/// so replays and parity do not depend on what was shown (rules-73 §2, §3).
+fn pres_rand(rng: &mut u32, n: u32) -> u32 {
+    *rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    (*rng >> 16) % n.max(1)
+}
+
 fn hit([x, y, w, h]: [i32; 4], (mx, my): (i32, i32)) -> bool {
     mx >= x && mx < x + w && my >= y && my < y + h
 }
@@ -466,9 +473,9 @@ struct Scripted<'a> {
     pos: usize,
     log: Vec<String>,
     /// tactic questions past the script are answered "no change" without a dialog (rules-44 §2: the menu opens only on
-    /// the hotkey) and kept here with their answer index, except the one at `stop`, where the hotkey asked for it
+    /// the hotkey) and kept here with their answer index, except those at `stop`, where a hotkey asked for them
     auto: Vec<(usize, Ask)>,
-    stop: Option<usize>,
+    stop: Vec<usize>,
     /// the events the sim offered to show before its next question (`Choices::show`)
     early: Vec<SimEvent>,
 }
@@ -486,7 +493,7 @@ impl Choices for Scripted<'_> {
             // no dialog yet: decline what would spend money or start a duel, else the first option
             return 0;
         }
-        if matches!(q, Ask::Tactics { .. }) && self.pos >= self.answers.len() && self.stop != Some(self.pos) {
+        if matches!(q, Ask::Tactics { .. }) && self.pos >= self.answers.len() && !self.stop.contains(&self.pos) {
             self.auto.push((self.pos, q.clone()));
             self.pos += 1;
             return 0;
@@ -525,6 +532,10 @@ pub struct Game {
     entered: bool,
     /// sample effects waiting to be played (docs/re/rules-14), drained in `update`
     sounds: Vec<u8>,
+    /// the debtors' tower ambience samples waiting to be played on scene voices (rules-73 §2), drained in `update`
+    ambience: Vec<u8>,
+    /// the presentation generator of the tower ambience (`pres_rand`)
+    pres_rng: u32,
     /// Duel effect samples still to play, one list per taunt box (rules-25 §2): played when that box is clicked away.
     duel_fx: std::collections::VecDeque<Vec<(u16, u8)>>,
     /// Timed samples running: (ms left, sample).
@@ -595,8 +606,12 @@ pub struct Game {
     priv_n: u32,
     /// The song the concert drew for the lute picture.
     lute_song: Option<u8>,
-    /// The answer index whose tactic question opens the menu on the next run (a hotkey rewound the fight).
-    tactic_stop: Option<usize>,
+    /// The answer indices whose tactic questions open their menus (hotkeys pressed); kept from run to run until reached.
+    tactic_stop: Vec<usize>,
+    /// A queued tactic question earlier than the open one (its side pressed second, rules-73 §3.3): asked next.
+    tactic_back: Option<usize>,
+    /// The open menu's answer held back while that earlier question is asked; it follows that answer.
+    tactic_held: Option<u32>,
     /// Erträge reveal (rules-50 §3): goods rows shown so far, ms the current harvest line has been up.
     ert_reveal: (usize, u32),
     /// The jury verdict's song (0x0B tower, the drawn fanfare on acquittal).
@@ -692,6 +707,8 @@ struct Timers {
     /// Time in the current click wait and the wait it belongs to (see `wait_key`): the wheel cursor's clock.
     wait: Clock<Option<(usize, usize)>>,
     scroll: u32,
+    /// The debtors' tower wait in tenths of a ms since the last BIOS tick, while the picture waits (rules-73 §2).
+    tower: Option<u32>,
 }
 
 /// The CONFIG.DAT bytes the game screen mirrors.
@@ -837,6 +854,8 @@ impl Game {
             popups: VecDeque::new(),
             entered: false,
             sounds: vec![],
+            ambience: vec![],
+            pres_rng: 0x2545_F491,
             duel_fx: Default::default(),
             fx_due: vec![],
             spoken: None,
@@ -875,7 +894,9 @@ impl Game {
             lute_song: None,
             jury_song: 0x0B,
             ert_reveal: (0, 0),
-            tactic_stop: None,
+            tactic_stop: vec![],
+            tactic_back: None,
+            tactic_held: None,
             kontor_left: false,
             room_song: None,
             reveal: None,
@@ -932,7 +953,7 @@ impl Game {
         }
         let mut st = self.st.clone();
         let y0 = st.year;
-        let mut ch = Scripted { answers: &answers, pos: 0, log: vec![], auto: vec![], stop: self.tactic_stop.take(), early: vec![] };
+        let mut ch = Scripted { answers: &answers, pos: 0, log: vec![], auto: vec![], stop: std::mem::take(&mut self.tactic_stop), early: vec![] };
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &cmd {
             Some(c) => st.apply(c.clone(), &mut ch),
             None => st.run(&mut ch),
@@ -1031,6 +1052,8 @@ impl Game {
                         // only the hotkey's question gets here: its frames are already shown
                         let name = self.person_name(*person);
                         let at = answers.len();
+                        // the other side's queued question of this activation still to come (rules-73 §3.3)
+                        self.tactic_stop = ch.stop.iter().copied().filter(|&s| s > at).collect();
                         match self.popups.iter_mut().find_map(|p| if let Popup::Battle(v) = p { v.live.then_some(v) } else { None }) {
                             Some(v) => v.open_menu(&q.0, name),
                             None => {

@@ -9,7 +9,7 @@
 use crate::{assets::Assets, gfx::Frame, input::Cursor, screens::Window, text};
 use mad_sim::{
     Ask,
-    battle::{Group, Snap, SnapMan, SnapObj},
+    battle::{Fx, Group, Snap, SnapMan, SnapObj},
     fight::Replay,
 };
 
@@ -74,6 +74,18 @@ pub(super) enum Overlaid {
     Submit,
 }
 
+/// What a tactics hotkey asks of the fight (`BattleView::press`).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Press {
+    Drop,
+    /// open the menu at the pending question (the last one so far)
+    Open,
+    /// compute the fight again up to this question and open its menu
+    Rewind(usize),
+    /// open this question's menu too, after the queued one
+    Also(usize),
+}
+
 /// Open tactic menu of one participant (`Ask::Tactics`); `tactics` is what the player has set.
 struct Menu {
     part: u8,
@@ -108,6 +120,9 @@ pub(super) struct BattleView {
     /// (answer index of a tactic question, frame count once its frames are in, side, person asked): where a hotkey
     /// can rewind to
     marks: Vec<(usize, usize, u8, u8)>,
+    /// the activation with a queued menu: its questions (answer index, side), and the sides pressed, in press order
+    act: Vec<(usize, u8)>,
+    pressed: Vec<u8>,
     /// intro captions and pre-fight window pages (framed, rules-52) still to click away; the field waits under them
     /// (rules-50 §1.2)
     captions: std::collections::VecDeque<Page>,
@@ -147,6 +162,8 @@ impl BattleView {
             sounds: vec![],
             rng: 0x2545_F491,
             marks: vec![],
+            act: vec![],
+            pressed: vec![],
             song: 0x10,
             captions: Default::default(),
             report: Default::default(),
@@ -254,18 +271,42 @@ impl BattleView {
         v
     }
 
-    /// Side `part`'s hotkey was pressed: its question that ends the activation on screen (rules-44 §2: one queue
-    /// slot per side, rules-71 §5). Frames after it are dropped (the fight is computed again from there); `None`
-    /// when it is the last question so far.
-    pub fn rewind(&mut self, part: u8) -> Option<usize> {
+    /// Side `part`'s hotkey was pressed (rules-73 §3.3: one queue slot per side and activation, menus in press order).
+    /// The first press of an activation goes to the side's question that ends the activation on screen (rules-44 §2,
+    /// rules-71 §5); a press while a menu is queued adds the other side's question of the same activation; a repeat
+    /// press of a queued side, or a side not asked in that activation, is dropped.
+    pub fn press(&mut self, part: u8) -> Press {
+        if self.menu.is_some() {
+            if self.pressed.contains(&part) {
+                return Press::Drop;
+            }
+            let Some(&(at, _)) = self.act.iter().find(|a| a.1 == part) else { return Press::Drop };
+            self.pressed.push(part);
+            return Press::Also(at);
+        }
+        match self.rewind(part) {
+            Some(r) => {
+                self.pressed = vec![part];
+                r
+            }
+            None => Press::Drop,
+        }
+    }
+
+    /// The first press: frames after the activation's end are dropped (the fight is computed again from there);
+    /// `Open` when it is the last question so far.
+    fn rewind(&mut self, part: u8) -> Option<Press> {
         let last = self.marks.iter().rposition(|m| m.2 == part)?;
         let k = self.marks.iter().position(|m| m.2 == part && m.1 > self.pos).unwrap_or(last);
+        // both sides' questions of one activation are asked back to back after its frames
+        let (at, f) = (self.marks[k].0, self.marks[k].1);
+        self.act = self.marks.iter().filter(|m| m.1 == f && m.0.abs_diff(at) <= 1).map(|m| (m.0, m.2)).collect();
         if k + 1 >= self.marks.len() {
-            return None;
+            return Some(Press::Open);
         }
-        self.frames.truncate(self.marks[k].1);
+        self.frames.truncate(f);
         self.marks.truncate(k + 1);
-        Some(self.marks[k].0)
+        Some(Press::Rewind(at))
     }
 
     /// The fight is over: all of it, continuing where the live view stands.
@@ -353,59 +394,14 @@ impl BattleView {
         }
     }
 
-    /// The effects the original plays for the animation steps of the frame just reached (rules-14 §2.3).
-    /// Only the sample variants that exist and are loaded are played (`0x5F` is the only melee one);
-    /// the random picks are presentation-only and come from a private generator.
+    /// The effects the original plays in the frame just reached (rules-73 §3.1): the sim marks each sound point
+    /// ([`Fx`]) and the display-only sample pick is drawn here from a private generator, so the sim's draws are the
+    /// ESC-mode sequence whether or not the fight is shown. Only the sample variants that are loaded in the original
+    /// sound (`0x5F` is the only melee one).
     fn cue(&mut self) {
-        let (Some(prev), Some(now)) = (self.pos.checked_sub(1).and_then(|k| self.frames.get(k)), self.frames.get(self.pos)) else { return };
-        let mut out = vec![];
-        let roll = |n: u32, rng: &mut u32| {
-            *rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (*rng >> 16) % n
-        };
-        let mut rng = self.rng;
-        for (m, p) in now.men.iter().zip(&prev.men) {
-            if (m.state, m.frame) == (p.state, p.frame) {
-                continue;
-            }
-            match (m.state, m.frame) {
-                (3, 2 | 5) if roll(100, &mut rng) < 60 => out.push(0x59 + roll(6, &mut rng) as u8),
-                (1, 3) => match m.typ {
-                    1 | 6 => out.push(0x46 + roll(3, &mut rng) as u8),
-                    10 | 11 => out.push(0x31 + roll(2, &mut rng) as u8),
-                    // 0x5F + rand(5): only 0x5F is loaded in the original, the other four rolls are silent
-                    _ => out.extend((roll(5, &mut rng) == 0).then_some(0x5F)),
-                },
-                (2, 3) => {
-                    if matches!(m.typ, 1 | 6 | 10 | 11 | 2 | 7) {
-                        out.push(0x31 + roll(2, &mut rng) as u8);
-                    } else {
-                        out.extend((roll(5, &mut rng) == 0).then_some(0x5F));
-                    }
-                }
-                (5, 5) | (6, 6) => out.push(0x58),
-                _ => {}
-            }
-        }
-        for fx in &now.fx {
-            match fx {
-                mad_sim::battle::Fx::Hit => out.push(0x39 + roll(9, &mut rng) as u8),
-                mad_sim::battle::Fx::Explosion => {
-                    out.push(0x33 + roll(6, &mut rng) as u8);
-                    if roll(100, &mut rng) < 90 {
-                        out.push(0x33 + roll(6, &mut rng) as u8);
-                    }
-                }
-                mad_sim::battle::Fx::Ambience => out.push(0x4D),
-            }
-        }
-        // a new projectile in flight: the cannon's report
-        if now.objs.len() > prev.objs.len() {
-            out.push(0x33 + roll(6, &mut rng) as u8);
-        }
-        self.rng = rng;
-        out.truncate(6);
-        self.sounds.extend(out);
+        let Some(now) = self.frames.get(self.pos) else { return };
+        let out = picks(&now.fx, &mut self.rng);
+        self.sounds.extend(out.into_iter().take(6));
     }
 
     /// Effects queued since the last call.
@@ -664,6 +660,33 @@ impl BattleView {
     }
 }
 
+/// The samples of one frame's sound points, with the display-only picks (rules-73 §3.1 [disp]) from the presentation
+/// generator `rng`. `0x5F + rand(5)`: only 0x5F is loaded in the original, the other four picks are silent.
+fn picks(fx: &[Fx], rng: &mut u32) -> Vec<u8> {
+    let mut r = |n: u32| super::pres_rand(rng, n) as u8;
+    let mut out = vec![];
+    for &f in fx {
+        match f {
+            Fx::Fire => out.push(0x33 + r(6)),
+            Fx::Walk => out.push(0x59 + r(6)),
+            Fx::Strike(1 | 6) => out.push(0x46 + r(3)),
+            Fx::Strike(10 | 11) | Fx::Parry(1 | 6 | 10 | 11 | 2 | 7) => out.push(0x31 + r(2)),
+            Fx::Strike(_) | Fx::Parry(_) => out.extend((r(5) == 0).then_some(0x5F)),
+            Fx::Operate | Fx::Bomb => out.push(0x58 + r(1)),
+            Fx::Hit => out.push(0x39 + r(9)),
+            Fx::Explosion { again } => {
+                out.push(0x33 + r(6));
+                if again {
+                    out.push(0x33 + r(6));
+                }
+            }
+            Fx::FallEnd => out.push(0x43 + r(2)),
+            Fx::Ambience => out.push(0x4D),
+        }
+    }
+    out
+}
+
 /// The pen advance of a report sprite (rules-59 §3, §5): the banner's companion frame 691 is zero wide.
 pub fn inline_width(s: Inline) -> u8 {
     match s {
@@ -699,12 +722,50 @@ mod tests {
         assert_eq!(v.askers(), vec![(0, 160), (1, 161)]);
         let marks = v.marks.clone();
         let at = |v: &mut super::BattleView, pos: usize, part: u8| {
-            (v.pos, v.marks, v.frames) = (pos, marks.clone(), vec![Default::default(); 20]);
-            v.rewind(part)
+            (v.pos, v.marks, v.frames, v.menu) = (pos, marks.clone(), vec![Default::default(); 20], None);
+            v.press(part)
         };
-        assert_eq!(at(&mut v, 5, 1), Some(1), "side 1's question of the first activation");
-        assert_eq!(at(&mut v, 5, 0), Some(0));
-        assert_eq!(at(&mut v, 15, 0), Some(2));
-        assert_eq!(at(&mut v, 15, 1), None, "the last question: the menu opens at once");
+        use super::Press::*;
+        assert_eq!(at(&mut v, 5, 1), Rewind(1), "side 1's question of the first activation");
+        assert_eq!(at(&mut v, 5, 0), Rewind(0));
+        assert_eq!(at(&mut v, 15, 0), Rewind(2));
+        assert_eq!(at(&mut v, 15, 1), Open, "the last question: the menu opens at once");
+        // rules-73 §3.3: with a menu queued, the other side's press adds its question of the same activation (before
+        // or after the first in the sim's order), a repeat press is dropped
+        let menu = || Some(super::Menu { part: 0, name: String::new(), groups: vec![], tactics: vec![] });
+        assert_eq!(at(&mut v, 5, 1), Rewind(1));
+        v.menu = menu();
+        assert_eq!((v.press(1), v.press(0), v.press(0), v.press(1)), (Drop, Also(0), Drop, Drop));
+        assert_eq!(v.pressed, [1, 0]);
+        assert_eq!(at(&mut v, 5, 0), Rewind(0));
+        v.menu = menu();
+        assert_eq!((v.press(1), v.press(1)), (Also(1), Drop));
+        // a side with no question in that activation queues nothing
+        v.marks = vec![(0, 10, 0, 160), (1, 20, 0, 160), (2, 20, 1, 161)];
+        (v.pos, v.menu) = (5, None);
+        assert_eq!(v.press(0), Rewind(0));
+        v.menu = menu();
+        assert_eq!(v.press(1), Drop);
+    }
+
+    /// rules-73 §3.1: each sound point maps to its sample range with the display-only pick count (two reports for an
+    /// explosion whose shared roll was below 90, one otherwise); the picks advance only the presentation generator.
+    #[test]
+    fn rules73_s3_picks() {
+        use mad_sim::battle::Fx::*;
+        let fx = [Fire, Walk, Strike(1), Strike(10), Parry(2), Operate, Bomb, Hit, Explosion { again: true }, Explosion { again: false }, FallEnd, Ambience];
+        let mut rng = 1;
+        let out = super::picks(&fx, &mut rng);
+        assert_eq!(out.len(), 13);
+        let ranges = [0x33..=0x38, 0x59..=0x5E, 0x46..=0x48, 0x31..=0x32, 0x31..=0x32, 0x58..=0x58, 0x58..=0x58, 0x39..=0x41, 0x33..=0x38, 0x33..=0x38, 0x33..=0x38, 0x43..=0x44, 0x4D..=0x4D];
+        for (s, r) in out.iter().zip(ranges) {
+            assert!(r.contains(s), "{s:#x} not in {r:?}");
+        }
+        // a melee strike of another type sounds only on the loaded pick 0x5F
+        let (mut a, mut b) = (5, 5);
+        let n = (0..200).filter(|_| !super::picks(&[Strike(0)], &mut a).is_empty()).count();
+        assert!((10..80).contains(&n), "{n}");
+        assert_eq!(super::picks(&[Ambience], &mut b), [0x4D]);
+        assert_eq!(b, 5, "no pick, no draw");
     }
 }

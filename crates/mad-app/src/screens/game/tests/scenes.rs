@@ -1,5 +1,48 @@
 use super::*;
 
+/// rules-73 §2: the debtors' tower waits for a mouse button only (Escape and other keys do nothing) and plays its
+/// ambience once per 54.9 ms from the presentation generator: samples 0x54..0x57 at about 2 %, 0x85/0x86 at about
+/// 1 % per tick, none from the game RNG.
+#[test]
+fn real_rules73_s2_tower_ambience() {
+    let Some(assets) = test_assets() else { return };
+    let mut audio = crate::audio::Audio::new(false);
+    let mut ctx = ctx_for(&assets, &mut audio);
+    let mut g = Game::start(&assets, State::new_game(9, 3, &[mad_sim::world::HumanSetup::test(4)]).unwrap());
+    g.popups.clear();
+    let h = g.me().unwrap() as u8;
+    g.report(&assets, vec![SimEvent::Jury { person: h, guilty: 9, tower: true, last_branch: false, song: 0x0B }], vec![]);
+    g.popups.pop_front();
+    g.popups.pop_front();
+    assert!(g.tower_waits());
+    assert_eq!(g.scene_song(), Some(0x0B));
+    let rng = g.st.rng;
+    // 20 000 ticks of waiting (about 18 minutes) in uneven frame steps
+    for k in 0..20_000 * 549 / 180 {
+        g.tower_tick(17 + (k % 3) as u32);
+    }
+    let a = std::mem::take(&mut g.ambience);
+    let short = a.iter().filter(|n| (0x54..=0x57).contains(*n)).count();
+    let long = a.iter().filter(|n| (0x85..=0x86).contains(*n)).count();
+    assert_eq!(short + long, a.len(), "{a:x?}");
+    assert!((300..500).contains(&short) && (130..280).contains(&long), "{short} {long}");
+    assert_eq!(g.st.rng, rng, "the game RNG is not drawn");
+    // the wipe first (it takes no keys either)
+    for _ in 0..1000 {
+        g.update(&mut ctx, &Input::default(), 10);
+    }
+    assert!(g.reveal.is_none() && g.timers.tower.is_some());
+    // keys do nothing; a mouse button ends the wait and the ambience
+    for e in [Event::Key(Key::Escape), Event::Key(Key::Enter), Event::Key(Key::Char(b' '))] {
+        g.update(&mut ctx, &Input { events: vec![e], ..Default::default() }, 10);
+        assert!(g.tower_waits(), "{e:?}");
+    }
+    g.update(&mut ctx, &Input { events: vec![Event::Right(320, 240)], ..Default::default() }, 10);
+    assert!(!g.tower_waits());
+    g.update(&mut ctx, &Input::default(), 10);
+    assert!(g.timers.tower.is_none());
+}
+
 /// rules-56 §10: after a normal end the outro's last frame waits until speech 13 has run; a click does not wait.
 #[test]
 fn real_outro_waits_for_speech() {
