@@ -78,10 +78,11 @@ impl State {
         let r = self.heap.recs[i].clone();
         let (t, h, c) = (r[0], r[1] as usize, r[3]);
         ev.push(Event::SubPlot { person: h as u8, kind: t, step: c });
-        if matches!(t, 32..=34 | 36..=38) {
-            self.tick_32_38(i, ch, ev)
-        } else {
-            self.tick_39_49(i, ch, ev)
+        match t {
+            32..=34 => self.tick_32_34(i, ch, ev),
+            36..=38 => self.tick_36_38(i, ch, ev),
+            39..=43 => self.tick_39_43(i, ch, ev),
+            _ => self.tick_44_49(i, ch, ev),
         }
     }
 

@@ -15,6 +15,70 @@ struct Part {
     rec: Option<usize>,
 }
 
+/// One battle between the setup and the outcome: the sides, the field and the pre-fight lines not shown yet.
+struct Fight {
+    code: u8,
+    /// the attacker's order record and home property
+    rec: usize,
+    ahome: usize,
+    att: usize,
+    def: usize,
+    /// the target's value (goods value of a shipment, property value of a castle or camp)
+    value: i64,
+    b: Battle,
+    parts: Vec<Part>,
+    colours: [u8; 4],
+    lines: Vec<crate::Line>,
+}
+
+/// A raided shipment's load (castles and camps: none).
+struct Load {
+    qty: u32,
+    g: usize,
+    carts: u32,
+    markers: u32,
+    escorted: bool,
+}
+
+impl Fight {
+    /// One pre-fight window page (rules-52) with the lines gathered so far.
+    fn ask(&mut self, ch: &mut dyn Choices, q: Parley) -> u32 {
+        ch.ask(&Ask::PreFight { code: self.code, colours: self.colours, song: self.b.song, frames: self.b.take_new_frames(), lines: std::mem::take(&mut self.lines), q })
+    }
+
+    /// §5.6 the fight, with the human sides' leader-lost notes and tactics menus.
+    fn fight(&mut self, rng: &mut crate::rng::Rng, ch: &mut dyn Choices) {
+        let (att, def, code, colours) = (self.att, self.def, self.code, self.colours);
+        let mut told = [false; 2];
+        self.b.fight_with(rng, &mut |b, round, start| {
+            for part in 0..2u8 {
+                let groups = b.groups(part);
+                if start && b.human.get(part as usize).copied().unwrap_or(false) && !b.leader_alive(part & 1) && !groups.is_empty() && !told[part as usize] {
+                    told[part as usize] = true;
+                    ch.ask(&Ask::LeaderLost { person: if part == 0 { att } else { def } as u8 });
+                }
+                // the hotkey is polled during each activation and its menu opens when the activation ends; before
+                // round 0 only the deployment draws poll it (rules-44 §2). The app answers these without a dialog
+                // unless the hotkey was pressed.
+                if !b.controls(part) || groups.is_empty() || (start && round > 0) {
+                    continue;
+                }
+                let frames = b.take_new_frames();
+                let a = ch.ask(&Ask::Tactics { part, person: if part == 0 { att } else { def } as u8, round, code, colours, groups: groups.clone(), frames, song: b.song });
+                if a == u32::MAX {
+                    b.human = [false; 4];
+                    return;
+                }
+                for (k, g) in groups.iter().enumerate().take(8) {
+                    if let Some(t) = ((a >> (4 * k)) & 0xF).checked_sub(1) {
+                        b.set_tactic(part, g.typ, t as u8);
+                    }
+                }
+            }
+        });
+    }
+}
+
 /// The picture of the last battle with a human taking part; the app takes it after the sim call.
 /// Presentation only, not saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,7 +200,6 @@ impl State {
     fn troop_base(&self, prop: usize) -> u8 {
         if self.props[prop].kind() == KIND_CASTLE { 0 } else { 5 }
     }
-
     /// `battle(code, record)` for the order record `rec` (type 51 or 54) against `target`.
     pub fn battle(&mut self, code: u8, rec: usize, target: Target, ch: &mut dyn Choices, ev: &mut Vec<Event>) {
         let field = FIELD[code as usize];
@@ -155,8 +218,61 @@ impl State {
         };
         // rules-50 §1.3 step 2: the call-off roll right after the target lookup, before the helper draws
         let called_off = matches!(target, Target::Property(p) if self.r(200) <= self.props[p].b3() as u32);
-        let mut parts = vec![Part { person: att, home: Some(ahome), rec: Some(rec) }, Part { person: def, home: dhome, rec: None }];
-        // §5.3 helpers
+        let parts = vec![Part { person: att, home: Some(ahome), rec: Some(rec) }, Part { person: def, home: dhome, rec: None }];
+        let helpers = self.pick_helpers(code, rec);
+        let mut b = Battle::new(field, &self.szenario[field * CELLS..(field + 1) * CELLS]);
+        b.record = self.persons[att].human() || self.persons[def].human();
+        // helpers joining change the colour table
+        let colours = self.part_colours(&parts);
+        let mut f = Fight { code, rec, att, ahome, def, value, b, parts, colours, lines: vec![] };
+        // deployment: defender first
+        let load = self.deploy_defender(&mut f.b, code, &target);
+        // the captions show over the defender deployment (rules-50 §1.2). A raid's line 1 reads
+        // (`props[rec+2]+1`, `rec+10`) of the shipment (rules-50 §1.1, the line-1 push at 0x3F947).
+        f.b.snap();
+        let troop = (self.props[ahome].kind() != KIND_CASTLE) as u8;
+        let (loc, to) = match target {
+            Target::Property(p) => (self.props[p].loc(), self.props[p].loc()),
+            Target::Shipment(s) => (self.props[self.heap.recs[s][2] as usize].loc(), self.heap.recs[s][10]),
+        };
+        let intro = Intro { loc, to, attacker: att as u8, defender: def as u8, troop, called_off };
+        // music(0x1B) after the defender deployment, before the captions and the attacker (rules-50 §1.3 step 7)
+        f.b.music(&mut self.rng);
+        // the field and captions 1..3, then line 4 or the call-off text; no draws (rules-50 §1.3 step 9). The
+        // ransom questions come after them.
+        if f.b.record {
+            ch.ask(&Ask::BattleIntro { code, colours: f.colours, song: f.b.song, frames: f.b.take_new_frames(), intro });
+        }
+        if called_off {
+            // rules-50 §2: nothing else happens; the record stays
+            if let Target::Property(p) = target {
+                ev.push(Event::AttackDetected { prop: p as u8, attacker: att as u8 });
+            }
+            return;
+        }
+        self.deploy_attacker(&mut f);
+        if let Target::Shipment(s) = target {
+            // §0.2: the raid caption "Information" first
+            let g = self.heap.recs[s][7];
+            f.lines.push((if g != 14 { 0xBBA04 } else { 0xBBA48 }, vec![crate::WArg::P(def as u8), crate::WArg::Good(g), crate::WArg::Num(value as i32)]));
+        }
+        f.b.snap();
+        if !self.parley(&mut f, ch, ev) {
+            return;
+        }
+        self.helpers_join(&mut f, &helpers, ch);
+        if f.b.record && !f.lines.is_empty() {
+            f.ask(ch, Parley::None);
+        }
+        f.b.human[0] = self.persons[att].human();
+        f.b.human[1] = self.persons[def].human();
+        f.fight(&mut self.rng, ch);
+        self.battle_outcome(f, &target, load, ch, ev);
+    }
+
+    /// §5.3 helpers: each type-53/54 record (of the raid's county for codes 0..3) is listed with 80 %, at most 20;
+    /// one is drawn, and a second one when it has another owner.
+    fn pick_helpers(&mut self, code: u8, rec: usize) -> Vec<usize> {
         let pool: Vec<usize> = [53u8, 54]
             .iter()
             .flat_map(|&t| self.heap.all(t, ANY, ANY))
@@ -180,12 +296,12 @@ impl State {
                 }
             }
         }
-        let mut b = Battle::new(field, &self.szenario[field * CELLS..(field + 1) * CELLS]);
-        b.record = self.persons[att].human() || self.persons[def].human();
-        // helpers joining change the table (one Cell: the pre-fight closure reads it)
-        let colours = std::cell::Cell::new(self.part_colours(&parts));
-        // deployment: defender first
-        let (mut qty, g, carts, markers, escorted) = match target {
+        helpers
+    }
+
+    /// The defender's men: a shipment's goods markers, carts (or ships) and escort, or a castle's garrison.
+    fn deploy_defender(&self, b: &mut Battle, code: u8, target: &Target) -> Load {
+        match *target {
             Target::Shipment(s) => {
                 let r = &self.heap.recs[s];
                 let (qty, g, carts) = (heap::r16(r, 5) as u32, r[7] as usize, r[8] as u32);
@@ -198,8 +314,8 @@ impl State {
                 } else {
                     b.deploy(11, (5 * carts) & 0xFF, 1, 1, 0xFF, 50);
                 }
-                let esc = r[4] & 1 != 0;
-                if esc {
+                let escorted = r[4] & 1 != 0;
+                if escorted {
                     for k in 0..4u8 {
                         if k != 2 || code == 3 {
                             b.deploy(k, qty.div_ceil(250), 1, 1, 0xFF, 50);
@@ -208,7 +324,7 @@ impl State {
                 }
                 // rules-58 §1: the leader is placed for every shipment, escorted or not
                 b.deploy(4, 1, 1, 1, 4, 87);
-                (qty, g, carts, markers, esc)
+                Load { qty, g, carts, markers, escorted }
             }
             Target::Property(p) => {
                 let base = self.troop_base(p);
@@ -216,81 +332,59 @@ impl State {
                     b.deploy(base + k as u8, self.props[p].troops(k) as u32, 1, 1, k as u8, self.props[p].training(k) as i32);
                 }
                 b.deploy(base + 4, 1, 1, 1, 4, 87);
-                (0, 0, 0, 1, false)
+                Load { qty: 0, g: 0, carts: 0, markers: 1, escorted: false }
             }
-        };
-        // the captions show over the defender deployment (rules-50 §1.2). A raid's line 1 reads
-        // (`props[rec+2]+1`, `rec+10`) of the shipment (rules-50 §1.1, the line-1 push at 0x3F947).
-        b.snap();
-        let troop = (self.props[ahome].kind() != KIND_CASTLE) as u8;
-        let (loc, to) = match target {
-            Target::Property(p) => (self.props[p].loc(), self.props[p].loc()),
-            Target::Shipment(s) => (self.props[self.heap.recs[s][2] as usize].loc(), self.heap.recs[s][10]),
-        };
-        let intro = Intro { loc, to, attacker: att as u8, defender: def as u8, troop, called_off };
-        // music(0x1B) after the defender deployment, before the captions and the attacker (rules-50 §1.3 step 7)
-        b.music(&mut self.rng);
-        // the field and captions 1..3, then line 4 or the call-off text; no draws (rules-50 §1.3 step 9). The
-        // ransom questions come after them.
-        if b.record {
-            ch.ask(&Ask::BattleIntro { code, colours: colours.get(), song: b.song, frames: b.take_new_frames(), intro });
         }
-        if called_off {
-            // rules-50 §2: nothing else happens; the record stays
-            if let Target::Property(p) = target {
-                ev.push(Event::AttackDetected { prop: p as u8, attacker: att as u8 });
-            }
-            return;
-        }
-        let abase = self.troop_base(ahome);
-        let cap = if self.persons[att].human() { u32::MAX } else { ((value / 350).max(1)) as u32 };
+    }
+
+    /// The attacker's men from his order record; a computer's are capped by the target's value.
+    fn deploy_attacker(&self, f: &mut Fight) {
+        let abase = self.troop_base(f.ahome);
+        let cap = if self.persons[f.att].human() { u32::MAX } else { ((f.value / 350).max(1)) as u32 };
         for k in 0..4 {
-            let n = (self.heap.recs[rec][5 + k] as u32).min(cap);
-            b.deploy(abase + k as u8, n, 0, 0, k as u8, self.props[ahome].training(k) as i32);
+            let n = (self.heap.recs[f.rec][5 + k] as u32).min(cap);
+            f.b.deploy(abase + k as u8, n, 0, 0, k as u8, self.props[f.ahome].training(k) as i32);
         }
         // bug [C]: the leader's training is read from +0x60, the next property's kind byte
-        let lt = self.props.get(ahome + 1).map_or(0, |p| p.kind()) as i32;
-        b.deploy(abase + 4, 1, 0, 0, 4, lt);
-        // rules-52: from here to the fight everything prints into one window over the deployed field. The computer
-        // sides' lines travel with the next question, the rest with a closing `Parley::None`.
+        let lt = self.props.get(f.ahome + 1).map_or(0, |p| p.kind()) as i32;
+        f.b.deploy(abase + 4, 1, 0, 0, 4, lt);
+    }
+
+    /// rules-52 §1, §2: the defender's offer and the attacker's decision. From here to the fight everything prints
+    /// into one window over the deployed field; the computer sides' lines travel with the next question, the rest
+    /// with a closing `Parley::None`. False when the attacker takes the offer and the battle ends.
+    fn parley(&mut self, f: &mut Fight, ch: &mut dyn Choices, ev: &mut Vec<Event>) -> bool {
         use crate::WArg::{Num, P, Word};
-        let mut lines: Vec<crate::Line> = vec![];
-        if let Target::Shipment(s) = target {
-            // §0.2: the raid caption "Information" first
-            let g = self.heap.recs[s][7];
-            lines.push((if g != 14 { 0xBBA04 } else { 0xBBA48 }, vec![P(def as u8), crate::WArg::Good(g), Num(value as i32)]));
-        }
-        b.snap();
-        let mut pre = |b: &mut Battle, lines: &mut Vec<_>, q: Parley| ch.ask(&Ask::PreFight { code, colours: colours.get(), song: b.song, frames: b.take_new_frames(), lines: std::mem::take(lines), q });
+        let (att, def, value) = (f.att, f.def, f.value);
         let (pa, pd) = (P(att as u8), P(def as u8));
         // §1 the defender's offer
-        let s = b.strength_of(1);
+        let s = f.b.strength_of(1);
         let mut offer = if self.persons[def].human() {
-            pre(&mut b, &mut lines, Parley::Ransom { defender: def as u8, attacker: att as u8 }).min(99_999) as i32
+            f.ask(ch, Parley::Ransom { defender: def as u8, attacker: att as u8 }).min(99_999) as i32
         } else if s >= 3 {
             // factor s − 1 (rules-52 §1 corrects rules-07 §5.5's 2)
             let o = ((80 + self.r(40)) as i64 * value * (s as i64 - 1) / 400 + 1) as i32;
-            lines.push((0xA9B11, vec![pd.clone(), pa.clone(), Num(o)]));
+            f.lines.push((0xA9B11, vec![pd.clone(), pa.clone(), Num(o)]));
             o
         } else {
-            lines.push(if s < 2 { (0xA9B64, vec![pd.clone(), Word(0xB6F68, self.persons[def].gender() & 1)]) } else { (0xA9BA5, vec![pd.clone()]) });
+            f.lines.push(if s < 2 { (0xA9B64, vec![pd.clone(), Word(0xB6F68, self.persons[def].gender() & 1)]) } else { (0xA9BA5, vec![pd.clone()]) });
             0
         };
         // §2 the attacker's decision: a human fights on item 0 (nothing paid); a computer prints 3072/3071/3070
         let fight = if self.persons[att].human() {
-            let f = pre(&mut b, &mut lines, Parley::Attack { attacker: att as u8 }) == 0;
-            if f {
+            let fight = f.ask(ch, Parley::Attack { attacker: att as u8 }) == 0;
+            if fight {
                 offer = 0;
             }
-            f
+            fight
         } else if offer == 0 {
-            lines.push((0xAD549, vec![pa.clone()]));
+            f.lines.push((0xAD549, vec![pa.clone()]));
             true
         } else if value * self.r(100) as i64 > offer as i64 * 200 {
-            lines.push((0xAD4F6, vec![pa.clone()]));
+            f.lines.push((0xAD4F6, vec![pa.clone()]));
             true
         } else {
-            lines.push((0xAD497, vec![pa.clone(), Word(0xB601C, (self.props[ahome].kind() != KIND_CASTLE) as u8)]));
+            f.lines.push((0xAD497, vec![pa.clone(), Word(0xB601C, (self.props[f.ahome].kind() != KIND_CASTLE) as u8)]));
             false
         };
         self.pay(def, offer);
@@ -298,21 +392,26 @@ impl State {
         if !fight {
             // history code 8: a human attacker let mercy go before right ("Gnade vor Recht", rules-41 §2)
             if self.persons[att].human() {
-                self.history(att, 8, field as u8, 0);
+                self.history(att, 8, FIELD[f.code as usize] as u8, 0);
             }
-            if b.record && !lines.is_empty() {
-                pre(&mut b, &mut lines, Parley::None);
+            if f.b.record && !f.lines.is_empty() {
+                f.ask(ch, Parley::None);
             }
             ev.push(Event::RansomPaid { attacker: att as u8, amount: offer });
-            return;
         }
-        // §3 helper bribes and sides
+        fight
+    }
+
+    /// rules-52 §3: both sides bribe the helpers, then each helper takes a side (or stays out) and deploys.
+    fn helpers_join(&mut self, f: &mut Fight, helpers: &[usize], ch: &mut dyn Choices) {
+        use crate::WArg::{P, Word};
+        let (att, def, value) = (f.att, f.def, f.value);
         let n = helpers.len();
         let owner = |st: &State, h: usize| st.heap.recs[helpers[h]][1] as usize;
         // troop word: a type-53 record's men are Söldner (0), else Räuber (1)
         let word = |st: &State, h: usize| (st.heap.recs[helpers[h]][0] != 53) as u8;
         if n > 0 {
-            lines.push((0xA9BE3, vec![]));
+            f.lines.push((0xA9BE3, vec![]));
         }
         let mut bribes = vec![[0i64; 2]; n];
         for (side, briber) in [att, def].into_iter().enumerate() {
@@ -332,7 +431,7 @@ impl State {
                 // one menu: per helper "… Taler für …" (commit) and its spinner; "Genug bestochen!" or a right click ends
                 let rows: Vec<(u8, u8)> = (0..n).map(|h| (owner(self, h) as u8, word(self, h))).collect();
                 loop {
-                    let a = pre(&mut b, &mut lines, Parley::Bribe { briber: briber as u8, helpers: rows.clone() });
+                    let a = f.ask(ch, Parley::Bribe { briber: briber as u8, helpers: rows.clone() });
                     let h = (a.wrapping_sub(1) >> 20) as usize;
                     if a == 0 || h >= n {
                         break;
@@ -347,9 +446,9 @@ impl State {
                     let x = value / (4 * n as i64) + self.r(100) as i64;
                     // rules-07 §5.5 quirk: tests participant slot h (attacker, defender), not the helper's owner
                     let slot = [att, def].get(h).copied();
-                    let x = if b.strength_of(side as u8) <= 1 || x < 500 || slot == Some(briber) || slot.is_some_and(|p| self.persons[p].human()) { 0 } else { x };
+                    let x = if f.b.strength_of(side as u8) <= 1 || x < 500 || slot == Some(briber) || slot.is_some_and(|p| self.persons[p].human()) { 0 } else { x };
                     let (bw, hw, tw) = (P(briber as u8), P(ho as u8), Word(0xB601C, word(self, h)));
-                    lines.push(match (ho == briber, x != 0) {
+                    f.lines.push(match (ho == briber, x != 0) {
                         (true, _) => (0xBBA98, vec![bw]),
                         (_, true) => (0xA9C9C, vec![bw, hw, tw]),
                         _ => (0xA9CDC, vec![bw, hw, tw]),
@@ -362,7 +461,7 @@ impl State {
             let ho = self.heap.recs[hr][1] as usize;
             let side = if self.persons[ho].human() {
                 // 3142: no outcome line follows
-                match pre(&mut b, &mut lines, Parley::Side { helper: ho as u8, attacker: att as u8, defender: def as u8 }) {
+                match f.ask(ch, Parley::Side { helper: ho as u8, attacker: att as u8, defender: def as u8 }) {
                     0 => Some(0),
                     1 => Some(1),
                     _ => None,
@@ -383,7 +482,7 @@ impl State {
                     }
                 };
                 let hw = P(ho as u8);
-                lines.push(match side {
+                f.lines.push(match side {
                     Some(k) if [att, def][k] == ho => (0xBBAE0, vec![hw]),
                     Some(k) => (0xAF323, vec![hw, P([att, def][k] as u8)]),
                     None => (0xAF36D, vec![hw]),
@@ -391,52 +490,25 @@ impl State {
                 side
             };
             if let Some(s) = side {
-                let p = parts.len() as u8;
+                let p = f.parts.len() as u8;
                 let home = self.heap.recs[hr][2] as usize;
                 let base = self.troop_base(home);
                 for k in 0..4 {
-                    b.deploy(base + k as u8, self.heap.recs[hr][5 + k] as u32, p, s as u8, k as u8, self.props[home].training(k) as i32);
+                    f.b.deploy(base + k as u8, self.heap.recs[hr][5 + k] as u32, p, s as u8, k as u8, self.props[home].training(k) as i32);
                 }
-                parts.push(Part { person: ho, home: Some(home), rec: Some(hr) });
-                colours.set(self.part_colours(&parts));
+                f.parts.push(Part { person: ho, home: Some(home), rec: Some(hr) });
+                f.colours = self.part_colours(&f.parts);
             }
         }
-        if b.record && !lines.is_empty() {
-            pre(&mut b, &mut lines, Parley::None);
+    }
+
+    /// §5.6 after the fight: evidence, retaliation, the report, captured goods and prisoners, losses, the premium,
+    /// castle damage and conquest, raid insurance.
+    fn battle_outcome(&mut self, mut f: Fight, target: &Target, mut load: Load, ch: &mut dyn Choices, ev: &mut Vec<Event>) {
+        if f.b.record {
+            self.replays.push(Replay { code: f.code, field: FIELD[f.code as usize] as u8, colours: f.colours, frames: std::mem::take(&mut f.b.trace), song: f.b.song });
         }
-        // §5.6 fight
-        b.human[0] = self.persons[att].human();
-        b.human[1] = self.persons[def].human();
-        let mut told = [false; 2];
-        b.fight_with(&mut self.rng, &mut |b, round, start| {
-            for part in 0..2u8 {
-                let groups = b.groups(part);
-                if start && b.human.get(part as usize).copied().unwrap_or(false) && !b.leader_alive(part & 1) && !groups.is_empty() && !told[part as usize] {
-                    told[part as usize] = true;
-                    ch.ask(&Ask::LeaderLost { person: if part == 0 { att } else { def } as u8 });
-                }
-                // the hotkey is polled during each activation and its menu opens when the activation ends; before
-                // round 0 only the deployment draws poll it (rules-44 §2). The app answers these without a dialog
-                // unless the hotkey was pressed.
-                if !b.controls(part) || groups.is_empty() || (start && round > 0) {
-                    continue;
-                }
-                let frames = b.take_new_frames();
-                let a = ch.ask(&Ask::Tactics { part, person: if part == 0 { att } else { def } as u8, round, code, colours: colours.get(), groups: groups.clone(), frames, song: b.song });
-                if a == u32::MAX {
-                    b.human = [false; 4];
-                    return;
-                }
-                for (k, g) in groups.iter().enumerate().take(8) {
-                    if let Some(t) = ((a >> (4 * k)) & 0xF).checked_sub(1) {
-                        b.set_tactic(part, g.typ, t as u8);
-                    }
-                }
-            }
-        });
-        if b.record {
-            self.replays.push(Replay { code, field: field as u8, colours: colours.get(), frames: std::mem::take(&mut b.trace), song: b.song });
-        }
+        let Fight { code, rec, att, ahome, def, value, ref b, ref parts, .. } = f;
         let conquest = (b.held > 2 || !b.defender_alive()) && !b.undecided;
         if self.globals.forbidden(1, 0) {
             // rules-59 §1: every participant on side 0, whatever is left of his men
@@ -453,11 +525,11 @@ impl State {
         let mut rep = Report {
             verdict: if alive[0] == 0 { 0 } else if alive[1] == 0 { 1 } else if !b.undecided { 2 } else { 3 },
             conquest: conquest && (code >= 3),
-            good: g as u8,
+            good: load.g as u8,
             ..Report::default()
         };
         let mut occupy = false;
-        match target {
+        match *target {
             Target::Shipment(s) if conquest && code == 3 => self.heap.delete(s),
             Target::Property(p) if conquest => {
                 rep.loc = self.props[p].loc();
@@ -477,19 +549,68 @@ impl State {
             Target::Property(p) => rep.loc = self.props[p].loc(),
             _ => {}
         }
-        if let Target::Shipment(_) = target {
-            rep.destroyed.0 = qty * b.markers_lost as u32 / markers;
-            qty -= rep.destroyed.0;
+        let shipment = matches!(target, Target::Shipment(_));
+        if shipment {
+            rep.destroyed.0 = load.qty * b.markers_lost as u32 / load.markers;
+            load.qty -= rep.destroyed.0;
         }
+        let (g, carts) = (load.g, load.carts);
         let mut wl = b.wagons_lost as u32;
         if carts > 0 && wl >= carts {
             wl = carts - 1;
         }
         rep.destroyed.1 = wl;
+        let captured_total = self.report_rows(&f, shipment, &mut rep, &mut load);
+        if let Target::Shipment(s) = *target
+            && self.heap.live(s)
+        {
+            heap::w16(&mut self.heap.recs[s], 5, load.qty as u16);
+            self.heap.recs[s][8] = (carts - wl) as u8;
+        }
+        // robber premium (rules-07 §5.6, re-checked by RE): the attacker pays value * R / 80, R =
+        // troops left in his order after losses (undeployed ones included), every held battle,
+        // undecided too; the money leaves the game (H p.33 warns about it).
+        let left: i64 = (5..9).map(|k| self.heap.recs[rec][k] as i64).sum();
+        rep.premium = value * left / 80;
+        self.pay(att, rep.premium as i32);
+        if let Target::Property(p) = *target {
+            let bb = b.bombard as u32;
+            let c4 = self.props[p].b4() as u32;
+            let mut l4 = (bb / 4).min(c4);
+            if l4 == 1 {
+                l4 = 0;
+            }
+            self.props[p].set_b4((c4 - l4) as u8);
+            let c3 = self.props[p].b3() as u32;
+            self.props[p].set_b3((c3 - (bb / 3).min(c3)) as u8);
+            if code >= 4 && bb > 0 {
+                rep.damage = Some((l4 as u8, self.props[p].b3()));
+            }
+            if occupy {
+                self.take_castle(p, att, ahome, rec);
+            }
+        }
+        let insured = (captured_total as i32) * (value_of(g) + 4);
+        if code < 4 && insured > 0 && self.persons[def].insurance() & 4 != 0 {
+            // rules-59 §6.4: paid only with an escort, else the refusal line
+            rep.insurance = Some(load.escorted.then_some(insured));
+            if load.escorted {
+                self.add_cash(def, insured);
+            }
+        }
+        ev.push(Event::Battle { code, attacker: att as u8, defender: def as u8, conquest: conquest && (occupy || code == 3), undecided: b.undecided, report: Box::new(rep) });
+    }
+
+    /// rules-59 §3: one report row per participant; human prisoners into type-55 records, captured goods to the
+    /// captor's home (and a trade mission's tally), losses off the order records or the garrison. Returns the units
+    /// captured; the load keeps what is left.
+    fn report_rows(&mut self, f: &Fight, shipment: bool, rep: &mut Report, load: &mut Load) -> u32 {
+        let (b, g, markers) = (&f.b, load.g, load.markers);
+        let qty = &mut load.qty;
         let mut captured_total = 0u32;
-        for (pi, p) in parts.iter().enumerate() {
+        for (pi, p) in f.parts.iter().enumerate() {
             let pr = b.prisoners[pi.min(3)];
-            let transport_def = pi == 1 && matches!(target, Target::Shipment(_));
+            let transport_def = pi == 1 && shipment;
             if pr > 0 && self.persons[p.person].human() && !transport_def {
                 let key = p.home.unwrap_or(0) as u8;
                 let i = match self.heap.find(55, p.person as u8, key) {
@@ -503,14 +624,14 @@ impl State {
             let c = b.banners[pi.min(3)];
             let mut row = ReportRow {
                 person: p.person as u8,
-                colour: colours.get()[pi.min(3)],
+                colour: f.colours[pi.min(3)],
                 base: p.home.map_or(0, |h| self.troop_base(h)),
                 prisoners: pr.max(0) as u32,
                 markers: if pi == 1 { 0 } else { c.max(0) as u32 },
                 ..ReportRow::default()
             };
             if pi != 1 && c > 0 && g < GOODS {
-                let amount = (c as u32 * qty / markers).min(qty);
+                let amount = (c as u32 * *qty / markers).min(*qty);
                 if let Some(h) = p.home {
                     self.add_goods(h, g, amount as u16);
                 }
@@ -520,7 +641,7 @@ impl State {
                     let v = heap::r32(&self.heap.recs[i], 5).wrapping_add(amount * (g as u32 + 8));
                     heap::w32(&mut self.heap.recs[i], 5, v);
                 }
-                qty -= amount;
+                *qty -= amount;
                 captured_total += amount;
                 row.gain = amount as i64 * (g as i64 + 8);
             }
@@ -546,44 +667,7 @@ impl State {
                 }
             }
         }
-        if let Target::Shipment(s) = target
-            && self.heap.live(s)
-        {
-            heap::w16(&mut self.heap.recs[s], 5, qty as u16);
-            self.heap.recs[s][8] = (carts - wl) as u8;
-        }
-        // robber premium (rules-07 §5.6, re-checked by RE): the attacker pays value * R / 80, R =
-        // troops left in his order after losses (undeployed ones included), every held battle,
-        // undecided too; the money leaves the game (H p.33 warns about it).
-        let left: i64 = (5..9).map(|k| self.heap.recs[rec][k] as i64).sum();
-        rep.premium = value * left / 80;
-        self.pay(att, rep.premium as i32);
-        if let Target::Property(p) = target {
-            let bb = b.bombard as u32;
-            let c4 = self.props[p].b4() as u32;
-            let mut l4 = (bb / 4).min(c4);
-            if l4 == 1 {
-                l4 = 0;
-            }
-            self.props[p].set_b4((c4 - l4) as u8);
-            let c3 = self.props[p].b3() as u32;
-            self.props[p].set_b3((c3 - (bb / 3).min(c3)) as u8);
-            if code >= 4 && bb > 0 {
-                rep.damage = Some((l4 as u8, self.props[p].b3()));
-            }
-            if occupy {
-                self.take_castle(p, att, ahome, rec);
-            }
-        }
-        let insured = (captured_total as i32) * (value_of(g) + 4);
-        if code < 4 && insured > 0 && self.persons[def].insurance() & 4 != 0 {
-            // rules-59 §6.4: paid only with an escort, else the refusal line
-            rep.insurance = Some(escorted.then_some(insured));
-            if escorted {
-                self.add_cash(def, insured);
-            }
-        }
-        ev.push(Event::Battle { code, attacker: att as u8, defender: def as u8, conquest: conquest && (occupy || code == 3), undecided: b.undecided, report: Box::new(rep) });
+        captured_total
     }
 
     fn take_castle(&mut self, p: usize, att: usize, ahome: usize, rec: usize) {

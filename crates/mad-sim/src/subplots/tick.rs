@@ -3,8 +3,8 @@
 use super::*;
 
 impl State {
-    /// Ticks of the sub-plots 32..38 (`subplot_tick`).
-    pub(super) fn tick_32_38(&mut self, i: usize, ch: &mut dyn Choices, ev: &mut Vec<Event>) {
+    /// Ticks of the sub-plots 32..34 (`subplot_tick`).
+    pub(super) fn tick_32_34(&mut self, i: usize, ch: &mut dyn Choices, ev: &mut Vec<Event>) {
         let r = self.heap.recs[i].clone();
         let (t, h, c) = (r[0], r[1] as usize, r[3]);
         let del = |st: &mut State| st.heap.delete(i);
@@ -133,6 +133,16 @@ impl State {
                 }
                 _ => {}
             },
+            _ => unreachable!(),
+        }
+    }
+
+    /// Ticks of the sub-plots 36..38 (`subplot_tick`).
+    pub(super) fn tick_36_38(&mut self, i: usize, ch: &mut dyn Choices, ev: &mut Vec<Event>) {
+        let r = self.heap.recs[i].clone();
+        let (t, h, c) = (r[0], r[1] as usize, r[3]);
+        let del = |st: &mut State| st.heap.delete(i);
+        match t {
             36 => match c {
                 1 => {
                     let (rr, q) = (r[5] as i32, r[6] as i8 as i32);
@@ -266,8 +276,8 @@ impl State {
         }
     }
 
-    /// Ticks of the sub-plots 39..49 and the default (`subplot_tick`).
-    pub(super) fn tick_39_49(&mut self, i: usize, ch: &mut dyn Choices, ev: &mut Vec<Event>) {
+    /// Ticks of the sub-plots 39..43 (`subplot_tick`).
+    pub(super) fn tick_39_43(&mut self, i: usize, ch: &mut dyn Choices, ev: &mut Vec<Event>) {
         let r = self.heap.recs[i].clone();
         let (t, h, c) = (r[0], r[1] as usize, r[3]);
         let del = |st: &mut State| st.heap.delete(i);
@@ -385,6 +395,16 @@ impl State {
                 _ => {}
             },
             43 => self.card_game(i, ch, ev),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Ticks of the sub-plots 44..49 and the default (`subplot_tick`).
+    pub(super) fn tick_44_49(&mut self, i: usize, ch: &mut dyn Choices, ev: &mut Vec<Event>) {
+        let r = self.heap.recs[i].clone();
+        let (t, h, c) = (r[0], r[1] as usize, r[3]);
+        let del = |st: &mut State| st.heap.delete(i);
+        match t {
             44 => {
                 let x = r[4] as usize;
                 if c == 0 {
