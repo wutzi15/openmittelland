@@ -4,7 +4,7 @@
 use super::{Ctx, Next, Screen, Window, backdrop, film::Film, game::Game, placeholder::Placeholder, setup::PlayerSetup};
 use crate::{assets::Assets, gfx::Frame, input::{Cursor, Event, Input, Key}};
 
-mod addr {
+pub(super) mod addr {
     pub const TITLE: u32 = 0xBD418;
     pub const START: u32 = 0xBD450;
     pub const NEW_GAME: u32 = 0xBD434;
@@ -86,10 +86,12 @@ pub fn intro(assets: &Assets) -> Box<dyn Screen> {
 
 /// Which start-menu items exist (§7.1): load if any slot has a save, continue if config `0xF4` < 6.
 /// This app's own saves count too: load for any of its slots 0-4, continue for its autosave (5).
-fn menu_items(assets: &Assets) -> [bool; 3] {
+/// Ours (Extras "Netzwerkspiel"): a fourth item, not while this machine hosts already.
+fn menu_items(assets: &Assets) -> [bool; 4] {
     let own_autosave = assets.user_saves.join("GAME5.DAT").is_file();
     let cont = own_autosave || assets.config.borrow().as_ref().is_some_and(|c| c.raw[0xF4] < 6);
-    [true, (0..5).any(|k| slot_label(assets, k).is_some()), cont]
+    let net = assets.prefs.borrow().network && !crate::net::HOSTING.load(std::sync::atomic::Ordering::Relaxed);
+    [true, (0..5).any(|k| slot_label(assets, k).is_some()), cont, net]
 }
 
 /// Slot for "Das letzte Spiel fortsetzen": this app's autosave, else config `0xF4`.
@@ -99,20 +101,21 @@ fn last_slot(assets: &Assets) -> u8 {
 
 fn main_menu_screen(assets: &Assets) -> Box<dyn Screen> {
     let shown = menu_items(assets);
-    if shown == [true, false, false] {
+    if shown == [true, false, false, false] {
         return missions(assets); // nothing to load: the box is skipped (§7.1 step 4)
     }
     let t = |a| assets.text(a);
-    let names = [t(addr::NEW_GAME), t(addr::LOAD), t(addr::CONTINUE)];
+    let names = [t(addr::NEW_GAME), t(addr::LOAD), t(addr::CONTINUE), cp(assets.prefs.borrow().tr("Netzwerkspiel", "Network game"))];
     // Unavailable items print `%M$E` in the original; drawn here as nothing.
     let mut text = t(addr::START);
-    (1..3).filter(|&k| shown[k]).for_each(|_| text.extend(t(addr::ITEM_LINE)));
-    let ids: Vec<usize> = (0..3).filter(|&k| shown[k]).collect();
+    (1..4).filter(|&k| shown[k]).for_each(|_| text.extend(t(addr::ITEM_LINE)));
+    let ids: Vec<usize> = (0..4).filter(|&k| shown[k]).collect();
     let items = ids.iter().map(|&k| names[k].clone()).collect();
     Box::new(Dialog::new(t(addr::TITLE), MENU_BOX, text, items, move |k, ctx| match k.map(|k| ids[k]) {
         Some(0) => Next::Go(missions(ctx.assets)),
         Some(1) => Next::Go(load_dialog(ctx.assets)),
-        Some(_) => Next::Go(load_game(ctx.assets, last_slot(ctx.assets), None)),
+        Some(2) => Next::Go(load_game(ctx.assets, last_slot(ctx.assets), None)),
+        Some(_) => Next::Go(super::net::menu(ctx.assets)),
         None => outro(ctx.assets),
     }))
 }

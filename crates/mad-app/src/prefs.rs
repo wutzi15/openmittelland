@@ -73,6 +73,8 @@ pub struct Prefs {
     pub more_workers: bool,
     /// New game: ask for the game number (fixed seed, daily game) before the player setup.
     pub seed_choice: bool,
+    /// "Netzwerkspiel" in the start menu: host or join a hot-seat game over the LAN (`net.rs`).
+    pub network: bool,
     /// "Alles verkaufen" at the Kontor: one action sells every branch's stock locally.
     pub sell_all: bool,
     /// "Bilanz" window: net worth, cash and branch results of the past years (Kontor key B).
@@ -130,6 +132,7 @@ impl Default for Prefs {
             debt_mercy: false,
             more_workers: false,
             seed_choice: false,
+            network: false,
             sell_all: false,
             ledger: false,
             price_table: false,
@@ -176,6 +179,7 @@ impl Prefs {
                 "debt_mercy" => p.debt_mercy = b,
                 "more_workers" => p.more_workers = b,
                 "seed_choice" => p.seed_choice = b,
+                "network" => p.network = b,
                 "sell_all" => p.sell_all = b,
                 "ledger" => p.ledger = b,
                 "price_table" => p.price_table = b,
@@ -203,7 +207,7 @@ impl Prefs {
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         let b = |v: bool| if v { 1 } else { 0 };
         let s = format!(
-            "fullscreen={}\ninteger_scale={}\nspeed={}\nautosave_years={}\nhistory={}\nundo={}\ntooltips={}\nshortcuts={}\nwarnings={}\nlang={}\nproduction_help={}\ndebt_mercy={}\nmore_workers={}\nseed_choice={}\nsell_all={}\nledger={}\nprice_table={}\nevent_log={}\norder_copy={}\nconfirmations={}\noffice_info={}\nskip_trial={}\nskip_lot={}\ncontest_names={}\ntip_line={}\nauto_heir={}\nslippage={}\nrival_traders={}\nlate_sinks={}\ncost_guard={}\nloan_summary={}\nreport_header={}\nmidi_music={}\nlook={}\n",
+            "fullscreen={}\ninteger_scale={}\nspeed={}\nautosave_years={}\nhistory={}\nundo={}\ntooltips={}\nshortcuts={}\nwarnings={}\nlang={}\nproduction_help={}\ndebt_mercy={}\nmore_workers={}\nseed_choice={}\nsell_all={}\nledger={}\nprice_table={}\nevent_log={}\norder_copy={}\nconfirmations={}\noffice_info={}\nskip_trial={}\nskip_lot={}\ncontest_names={}\ntip_line={}\nauto_heir={}\nslippage={}\nrival_traders={}\nlate_sinks={}\ncost_guard={}\nloan_summary={}\nreport_header={}\nmidi_music={}\nlook={}\nnetwork={}\n",
             b(self.fullscreen),
             b(self.integer_scale),
             self.speed,
@@ -238,6 +242,7 @@ impl Prefs {
             b(self.report_header),
             b(self.midi_music),
             self.look.name(),
+            b(self.network),
         );
         std::fs::create_dir_all(dir)?;
         std::fs::write(dir.join("prefs.txt"), s)
@@ -261,7 +266,7 @@ mod tests {
     #[test]
     fn round_trip() {
         let dir = std::env::temp_dir().join(format!("mad-prefs-{}", std::process::id()));
-        let p = Prefs { speed: 3, autosave_years: 5, lang: Lang::En, shortcuts: true, debt_mercy: true, seed_choice: true, ledger: true, event_log: true, confirmations: true, office_info: true, skip_trial: true, skip_lot: true, contest_names: true, tip_line: true, auto_heir: true, slippage: true, rival_traders: true, late_sinks: true, cost_guard: true, loan_summary: true, report_header: true, midi_music: true, look: Look::Text, ..Prefs::default() };
+        let p = Prefs { speed: 3, autosave_years: 5, lang: Lang::En, shortcuts: true, debt_mercy: true, seed_choice: true, ledger: true, event_log: true, confirmations: true, office_info: true, skip_trial: true, skip_lot: true, contest_names: true, tip_line: true, auto_heir: true, slippage: true, rival_traders: true, late_sinks: true, cost_guard: true, loan_summary: true, report_header: true, midi_music: true, look: Look::Text, network: true, ..Prefs::default() };
         p.save(&dir).unwrap();
         assert_eq!(Prefs::load(&dir), p);
         let h = p.house();

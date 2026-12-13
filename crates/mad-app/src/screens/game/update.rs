@@ -469,6 +469,10 @@ impl Screen for Game {
         self.save_on_exit(assets);
     }
 
+    fn seats(&self) -> Option<crate::net::Seats> {
+        Some(self.net_seats())
+    }
+
     fn update(&mut self, ctx: &mut Ctx, input: &Input, dt_ms: u32) -> Next {
         self.release_held();
         ctx.audio.set_volumes(self.cfg.vol[1], self.cfg.vol[0]);

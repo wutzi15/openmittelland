@@ -68,6 +68,7 @@ fn pref_tip(k: Pref) -> (&'static str, &'static str) {
         Pref::Autosave => ("Autosave\nSpeichert alle 1, 5 oder 10 Jahre in den\nVerlauf (Spiel laden, Verlauf...).", "Autosave\nSaves every 1, 5 or 10 years into the\nhistory (Load game, History...)."),
         Pref::Undo => ("Rückgängig\nTaste U nimmt die letzte Runde einmal\nzurück. Danach wird neu gewürfelt.", "Undo\nKey U takes the last turn back once.\nThe dice are rolled anew."),
         Pref::SeedChoice => ("Spielnummer wählen\nNeues Spiel: Zufall, Tagesspiel oder eine\nNummer. Gleiche Nummer, gleiche Welt.", "Choose game number\nNew game: random, daily game or a number.\nSame number, same world."),
+        Pref::Network => ("Netzwerkspiel\nDas Startmenü bietet an, ein Spiel im Netz\nzu eröffnen oder einem beizutreten.", "Network game\nThe start menu offers to host a game on\nthe network or to join one."),
         Pref::SkipTrial => ("Szenen überspringen\nLeertaste überspringt Gericht, Begräbnis,\nWahlen und Entlassungen. Gleiches Ergebnis.", "Skip scenes\nSpace skips court, funeral, elections and\ndismissals. The outcome is the same."),
         Pref::SkipLot => ("Posten überspringen\nTab lässt einen Auktionsposten ohne dich\nlaufen, ohne Wartezeit.", "Skip auction lot\nTab runs an auction lot without you,\nwith no waits."),
         Pref::MidiMusic => ("Musik\nOriginal: die MIDI-Lieder des Spiels über eine\nSoundFont (soundfont.sf2 im Spielstandordner).", "Music\nOriginal: the game's MIDI songs through a\nSoundFont (soundfont.sf2 in the saves folder)."),

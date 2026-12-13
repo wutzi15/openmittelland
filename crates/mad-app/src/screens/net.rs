@@ -1,0 +1,413 @@
+//! Ours (Extras "Netzwerkspiel", `crate::net`): the screens of a network game. `NetHost` wraps whatever screen the
+//! host shows (menus, player setup, the game), gives it the input of the machine whose player is due and sends the
+//! picture out; `NetClient` shows that picture and sends this machine's input; `Join` asks for the address.
+
+use super::{Ctx, Next, Screen, Window, backdrop, menu, placeholder::Placeholder};
+use crate::{
+    assets::Assets,
+    audio::Sound,
+    gfx::{Frame, rgb555},
+    input::{Cursor, Event, Input, Key, cp437},
+    net::{Client, Ctl, Host, Note, PORT},
+
+    text,
+};
+use std::{cell::RefCell, sync::mpsc::Receiver};
+
+/// The host draws the picture for the others this often (ms), whether or not its own window is being drawn.
+const FRAME_MS: u32 = 30;
+
+const BOX: [i32; 4] = [100, 140, 440, 200];
+const NOTE_MS: u32 = 5000;
+
+/// Markup of ours to the font's bytes.
+fn cp(s: &str) -> Vec<u8> {
+    s.chars().filter_map(cp437).collect()
+}
+
+/// Foreign text (an address, a name, an error) as plain text inside markup.
+fn esc(s: &str) -> Vec<u8> {
+    cp(&s.replace('$', "$$").replace('%', "%%"))
+}
+
+fn banner(assets: &Assets) -> Vec<u8> {
+    assets.text(menu::addr::TITLE)
+}
+
+/// Player numbers of a seat mask: "2" or "2, 3".
+fn numbers(seats: u8) -> String {
+    (0..6).filter(|k| seats >> k & 1 != 0).map(|k| (k + 1).to_string()).collect::<Vec<_>>().join(", ")
+}
+
+/// A parchment line along the bottom edge.
+fn strip(frame: &mut Frame, assets: &Assets, s: &str) {
+    let laid = text::layout(&assets.font, &[b"$t$L".as_slice(), &esc(s).split(|&c| c == b'\n').collect::<Vec<_>>().join(&b"$N"[..])].concat(), &[], &[], 644, &[]);
+    let h = laid.height + 6;
+    let y = 480 - h;
+    frame.fill_rgb([0, y, 640, h], [52, 30, 10]);
+    frame.fill_rgb([0, y + 1, 640, h - 1], [232, 210, 160]);
+    text::draw(frame, &assets.font, &laid, -2, y - 2);
+}
+
+/// "Netzwerkspiel" of the start menu: host a game or join one.
+pub fn menu(assets: &Assets) -> Box<dyn Screen> {
+    let p = assets.prefs.borrow();
+    let text = cp(&format!("$Z$C^ {} _$Z$C%m$N%m$N", p.tr("Netzwerkspiel", "Network game")));
+    let items = vec![cp(p.tr("Spiel eröffnen", "Host a game")), cp(p.tr("Spiel beitreten", "Join a game"))];
+    Box::new(menu::Dialog::new(banner(assets), BOX, text, items, |k, ctx| match k {
+        Some(0) => {
+            let inner = menu::main_menu(ctx);
+            Next::Go(host(ctx, PORT, inner))
+        }
+        Some(_) => Next::Go(Box::new(Join::new(String::new(), 0b10))),
+        None => Next::Go(menu::main_menu(ctx)),
+    }))
+}
+
+/// Starts hosting on `port` around `inner` (the start menu, or whatever `--host` starts with).
+pub fn host(ctx: &mut Ctx, port: u16, inner: Box<dyn Screen>) -> Box<dyn Screen> {
+    match Host::start(port) {
+        Ok(h) => {
+            let (tx, sounds) = std::sync::mpsc::channel();
+            ctx.audio.tap = Some(tx);
+            let mut s = NetHost::new(inner, h, sounds, ctx.assets);
+            s.hello(ctx.assets);
+            Box::new(s)
+        }
+        Err(e) => Box::new(Placeholder::new(&format!("Netzwerkspiel: {e}"))),
+    }
+}
+
+pub struct NetHost {
+    inner: Box<dyn Screen>,
+    host: Host,
+    sounds: Receiver<Sound>,
+    /// The picture for the others and the time since it was drawn.
+    frame: Frame,
+    since: u32,
+    /// The line at the bottom edge and how long it stays (ms).
+    note: (String, u32),
+    /// Who was in control and whose turn it was when the note last told.
+    last: (Ctl, String),
+}
+
+impl NetHost {
+    fn new(inner: Box<dyn Screen>, host: Host, sounds: Receiver<Sound>, assets: &Assets) -> Self {
+        Self { inner, host, sounds, frame: Frame::new(assets.palette), since: 0, note: (String::new(), 0), last: (Ctl::Local, String::new()) }
+    }
+
+    fn hello(&mut self, assets: &Assets) {
+        let h = &self.host;
+        let at = format!("{}:{}", crate::net::local_ip().unwrap_or_else(|| "?".into()), h.port);
+        let p = assets.prefs.borrow();
+        self.note = (format!("{} {at}\n{} {}. F8 {}.", p.tr("Netzwerkspiel unter", "Network game at"), h.clients(), p.tr("verbunden", "connected"), p.tr("trennt den Spieler am Zug", "drops the player in turn")), 2 * NOTE_MS);
+    }
+}
+
+impl Screen for NetHost {
+    fn update(&mut self, ctx: &mut Ctx, input: &Input, dt: u32) -> Next {
+        for s in self.sounds.try_iter() {
+            self.host.sound(s);
+        }
+        for e in &input.events {
+            match e {
+                Event::Key(Key::Fn(8)) => self.host.kick(),
+                Event::Key(Key::Fn(9)) => self.hello(ctx.assets),
+                _ => {}
+            }
+        }
+        let seats = self.inner.seats();
+        let h = &mut self.host;
+        let routed = h.route(input, seats.as_ref(), dt);
+        let p = ctx.assets.prefs.borrow();
+        self.note.1 = self.note.1.saturating_sub(dt);
+        for n in h.notes.drain(..) {
+            let text = match n {
+                Note::Joined(a, 0) => format!("{a} {}", p.tr("schaut zu", "is watching")),
+                Note::Joined(a, s) => format!("{a} {} {}", p.tr("spielt Spieler", "plays player"), numbers(s)),
+                Note::Left(a, 0) => format!("{a} {}", p.tr("ist gegangen", "has left")),
+                Note::Left(a, s) => format!("{a} {}: {} {} {}", p.tr("ist gegangen", "has left"), p.tr("Spieler", "player"), numbers(s), p.tr("wird hier gespielt", "is played here")),
+            };
+            self.note = (text, NOTE_MS);
+        }
+        // whose turn it is, when the machine in control changes
+        let now = (h.ctl, h.turn.clone());
+        if now != self.last && h.clients() > 0 {
+            if now.0 != self.last.0 && !now.1.is_empty() {
+                let text = match now.0 {
+                    Ctl::Peer(_) => format!("{} {}", now.1, p.tr("ist am Zug (im Netz)", "is playing (remote)")),
+                    _ => format!("{} {}", now.1, p.tr("ist hier am Zug", "plays at this machine")),
+                };
+                self.note = (text, NOTE_MS);
+            }
+            self.last = now;
+        }
+        drop(p);
+        match self.inner.update(ctx, &routed, dt) {
+            Next::Go(s) => self.inner = s,
+            Next::Stay => {}
+            Next::Quit => return Next::Quit,
+        }
+        // drawn here, not in `draw`: a hidden or minimised host window is not redrawn, the others still see the game
+        self.since += dt;
+        if self.host.clients() > 0 && self.since >= FRAME_MS {
+            self.since = 0;
+            let cursor = self.inner.draw(&mut self.frame, ctx.assets, self.host.mouse);
+            self.host.publish(&self.frame, cursor);
+        }
+        Next::Stay
+    }
+
+    fn draw(&self, frame: &mut Frame, assets: &Assets, mouse: (i32, i32)) -> Option<Cursor> {
+        let h = &self.host;
+        let local = !matches!(h.ctl, Ctl::Peer(_));
+        let cursor = self.inner.draw(frame, assets, if h.ctl == Ctl::Local { mouse } else { h.mouse });
+        // the host's own additions: the remote player's pointer and the note
+        if !local && let Some(c) = cursor {
+            frame.blit(&assets.icon(c.icon())[0], h.mouse.0, h.mouse.1);
+        }
+        if self.note.1 > 0 {
+            strip(frame, assets, &self.note.0);
+        }
+        cursor.filter(|_| local)
+    }
+
+    fn on_close(&mut self, assets: &Assets) {
+        self.inner.on_close(assets);
+    }
+}
+
+/// The address and player numbers to join with.
+pub struct Join {
+    typed: Vec<u8>,
+    /// Bit k = player k + 1.
+    seats: u8,
+    err: Option<String>,
+}
+
+impl Join {
+    pub fn new(addr: String, seats: u8) -> Self {
+        Self { typed: addr.into_bytes(), seats, err: None }
+    }
+
+    /// Items: 0 the address, 1..=6 the player numbers, 7 connect.
+    fn window(&self, assets: &Assets, hover: Option<usize>) -> Window {
+        let p = assets.prefs.borrow();
+        let mut text = cp(&format!("$Z$C^ {} _$Z$C%m$N{}  %m %m %m %m %m %m$N$Z%m", p.tr("Spiel beitreten", "Join a game"), p.tr("als Spieler", "as player")));
+        if let Some(e) = &self.err {
+            text.extend(b"$N$Z");
+            text.extend(esc(e));
+        }
+        let mut items = vec![esc(&format!("{}: {}", p.tr("Adresse", "Address"), String::from_utf8_lossy(&self.typed)))];
+        items.extend((1..=6u8).map(|n| vec![b'0' + n]));
+        items.push(cp(p.tr("Verbinden", "Connect")));
+        let lit: Vec<usize> = (1..=6).filter(|k| self.seats >> (k - 1) & 1 != 0).chain(hover).collect();
+        Window::new(assets, BOX, &text, &items.iter().map(Vec::as_slice).collect::<Vec<_>>(), &[], &lit)
+    }
+
+    fn connect(&mut self, assets: &Assets) -> Next {
+        let addr = String::from_utf8_lossy(&self.typed).into_owned();
+        match Client::connect(&addr, self.seats) {
+            Ok(c) => Next::Go(Box::new(NetClient::new(c, addr, assets))),
+            Err(e) => {
+                self.err = Some(e);
+                Next::Stay
+            }
+        }
+    }
+}
+
+impl Screen for Join {
+    fn update(&mut self, ctx: &mut Ctx, input: &Input, _: u32) -> Next {
+        for e in &input.events {
+            match *e {
+                Event::Left(x, y) => match self.window(ctx.assets, None).item_at((x, y)) {
+                    Some(k @ 1..=6) => self.seats ^= 1 << (k - 1),
+                    Some(7) => return self.connect(ctx.assets),
+                    _ => {}
+                },
+                Event::Key(Key::Enter) => return self.connect(ctx.assets),
+                Event::Key(Key::Char(c)) if (c.is_ascii_alphanumeric() || b".:-".contains(&c)) && self.typed.len() < 40 => self.typed.push(c),
+                Event::Key(Key::Backspace) => _ = self.typed.pop(),
+                Event::Right(..) | Event::Key(Key::Escape) => return Next::Go(menu(ctx.assets)),
+                _ => {}
+            }
+        }
+        Next::Stay
+    }
+
+    fn draw(&self, frame: &mut Frame, assets: &Assets, mouse: (i32, i32)) -> Option<Cursor> {
+        backdrop(frame, assets, &banner(assets), &[]);
+        let hover = self.window(assets, None).item_at(mouse);
+        let w = self.window(assets, hover);
+        w.draw(frame, assets);
+        let it = w.item_rect(0);
+        text::draw_caret(frame, &assets.font, it.x + it.w, it.y);
+        Some(Cursor::Arrow)
+    }
+}
+
+pub struct NetClient {
+    c: Client,
+    addr: String,
+    note: (String, u32),
+    /// (may act, whose turn) when the note last told.
+    last: (bool, String),
+    /// RGB555 to this machine's palette, built when a hicolor host meets an 8-bit client.
+    nearest: RefCell<Vec<u8>>,
+}
+
+impl NetClient {
+    pub fn new(c: Client, addr: String, assets: &Assets) -> Self {
+        let p = assets.prefs.borrow();
+        let who = if c.seats == 0 { p.tr("Zuschauer", "watching").to_string() } else { format!("{} {}", p.tr("Spieler", "player"), numbers(c.seats)) };
+        let note = (format!("{} {addr}: {who}  (F10 {})", p.tr("Verbunden mit", "Connected to"), p.tr("trennt", "leaves")), NOTE_MS);
+        Self { c, addr, note, last: (false, String::new()), nearest: RefCell::new(vec![]) }
+    }
+}
+
+impl Screen for NetClient {
+    fn update(&mut self, ctx: &mut Ctx, input: &Input, dt: u32) -> Next {
+        ctx.audio.tap = None;
+        if input.events.contains(&Event::Key(Key::Fn(10))) {
+            return Next::Go(menu::main_menu(ctx));
+        }
+        self.c.poll(input, dt);
+        for s in self.c.sounds.drain(..) {
+            match s {
+                Sound::Song(n) => ctx.audio.play_song(ctx.music_dir.as_deref(), n),
+                Sound::Wav(w) => ctx.audio.play_wav(w),
+            }
+        }
+        let p = ctx.assets.prefs.borrow();
+        if self.c.lost {
+            let mut j = Join::new(self.addr.clone(), self.c.seats);
+            j.err = Some(p.tr("Die Verbindung ist beendet.", "The connection has ended.").to_string());
+            return Next::Go(Box::new(j));
+        }
+        self.note.1 = self.note.1.saturating_sub(dt);
+        let now = (self.c.active, self.c.turn.clone());
+        if now != self.last {
+            if !now.1.is_empty() {
+                let text = if now.0 { format!("{}: {}", now.1, p.tr("du bist am Zug", "it is your turn")) } else { format!("{} {}", now.1, p.tr("ist am Zug", "is playing")) };
+                self.note = (text, NOTE_MS);
+            }
+            self.last = now;
+        }
+        if input.events.contains(&Event::Key(Key::Fn(9))) {
+            self.note.1 = NOTE_MS;
+        }
+        Next::Stay
+    }
+
+    /// The host's picture in this machine's colour mode, so its own pointer and font fit.
+    fn draw(&self, frame: &mut Frame, assets: &Assets, _: (i32, i32)) -> Option<Cursor> {
+        let s = &self.c.shot;
+        frame.hicolor = assets.hicolor;
+        frame.palette = if s.hicolor || assets.hicolor { assets.palette } else { s.palette };
+        match (s.hicolor, assets.hicolor) {
+            (a, b) if a == b => frame.pixels.copy_from_slice(&s.pixels),
+            (false, _) => frame.pixels.iter_mut().zip(&s.pixels).for_each(|(o, &p)| *o = rgb555(s.palette[p as usize & 255])),
+            (true, _) => {
+                let mut lut = self.nearest.borrow_mut();
+                if lut.is_empty() {
+                    let comp = |v: usize| [(v >> 10 & 31) << 3, (v >> 5 & 31) << 3, (v & 31) << 3].map(|c| c as i32);
+                    *lut = (0..1 << 15).map(|v| (0..256).min_by_key(|&i| (0..3).map(|k| (assets.palette[i][k] as i32 - comp(v)[k]).pow(2)).sum::<i32>()).unwrap_or(0) as u8).collect();
+                }
+                frame.pixels.iter_mut().zip(&s.pixels).for_each(|(o, &p)| *o = lut[p as usize & 0x7FFF] as u16);
+            }
+        }
+        if !self.c.active
+            && let Some(c) = self.c.cursor
+        {
+            frame.blit(&assets.icon(c.icon())[0], self.c.pointer.0, self.c.pointer.1);
+        }
+        if self.note.1 > 0 {
+            strip(frame, assets, &self.note.0);
+        }
+        self.c.cursor.filter(|_| self.c.active)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screens::game::Game;
+    use mad_sim::{State, world::HumanSetup};
+    use std::time::{Duration, Instant};
+
+    /// The real game hosted for a second machine (needs `MAD_DATA`): the client shows the host's picture, the game
+    /// waits for the first player at the host and takes nothing from the client meanwhile, and after the host's
+    /// player has ended the turn the client's player is in control. Screenshots with `MAD_SHOT_DIR`.
+    #[test]
+    fn real_host_and_client() {
+        let Some(assets) = crate::screens::game::tests::test_assets() else { return };
+        assets.prefs.borrow_mut().network = true;
+        let mut audio = crate::audio::Audio::new(false);
+        let shot = |f: &Frame, name: &str| {
+            if let Ok(dir) = std::env::var("MAD_SHOT_DIR") {
+                crate::gfx::write_screenshot(&format!("{dir}/{name}.png"), f).unwrap();
+            }
+        };
+        let mut frame = Frame::new(assets.palette);
+        menu(&assets).draw(&mut frame, &assets, (300, 215));
+        shot(&frame, "net_menu");
+        let mut join = Join::new("192.168.2.10:16000".into(), 0b10);
+        join.err = Some("Connection refused (os error 61)".into());
+        join.draw(&mut frame, &assets, (300, 300));
+        shot(&frame, "net_join");
+
+        let st = State::new_game(4, 3, &[HumanSetup::test(4), HumanSetup::test(7)]).unwrap();
+        let humans: Vec<u8> = st.humans().map(|h| h as u8).collect();
+        let game = Game::start(&assets, st);
+        assert_eq!(game.seats().unwrap().turn, Some(humans[0]));
+        let mut ctx = Ctx { assets: &assets, audio: &mut audio, music_dir: None };
+        let mut h = NetHost::new(Box::new(game), Host::start(0).unwrap(), std::sync::mpsc::channel().1, &assets);
+        h.hello(&assets);
+        let at = format!("127.0.0.1:{}", h.host.port);
+        let mut tick = |h: &mut NetHost, input: &Input, frame: &mut Frame| {
+            assert!(matches!(h.update(&mut ctx, input, 10), Next::Stay));
+            h.draw(frame, &assets, input.mouse)
+        };
+        let client = std::thread::scope(|sc| {
+            let c = sc.spawn(|| Client::connect(&at, 0b10).unwrap());
+            while !c.is_finished() {
+                tick(&mut h, &Input::default(), &mut frame);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            c.join().unwrap()
+        });
+        let mut c = NetClient::new(client, at.clone(), &assets);
+        let mut audio2 = crate::audio::Audio::new(false);
+        let mut ctx2 = Ctx { assets: &assets, audio: &mut audio2, music_dir: None };
+        // ticks both until the client shows what the game draws; returns the client's picture
+        let mut sync = |h: &mut NetHost, c: &mut NetClient, first: Input, sent: Input| {
+            let (t0, mut first, mut sent) = (Instant::now(), Some(first), Some(sent));
+            let (mut hf, mut cf, mut plain) = (Frame::new(assets.palette), Frame::new(assets.palette), Frame::new(assets.palette));
+            loop {
+                tick(h, &first.take().unwrap_or_default(), &mut hf);
+                assert!(matches!(c.update(&mut ctx2, &sent.take().unwrap_or_default(), 10), Next::Stay));
+                h.inner.draw(&mut plain, &assets, h.host.mouse);
+                if c.c.shot.pixels == plain.pixels && t0.elapsed() > Duration::from_millis(150) {
+                    c.draw(&mut cf, &assets, (0, 0));
+                    return (hf, cf);
+                }
+                assert!(t0.elapsed() < Duration::from_secs(20), "the client never caught up");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        // the first player is at the host: the client's clicks and keys do nothing
+        let before = h.inner.seats();
+        let noise = Input { mouse: (320, 240), events: vec![Event::Left(320, 240), Event::Key(Key::Enter), Event::Key(Key::Char(b' ')), Event::Right(5, 5)], ..Default::default() };
+        let (hf, cf) = sync(&mut h, &mut c, Input::default(), noise);
+        shot(&hf, "net_host");
+        shot(&cf, "net_client_waiting");
+        assert_eq!(h.host.ctl, Ctl::Local);
+        assert_eq!(h.inner.seats(), before);
+        assert!(!c.c.active && c.c.seats == 0b10 && c.c.turn == before.as_ref().unwrap().humans[0].1);
+        // the seat table: player 2 is the second human; once he is due, the client is in control
+        let second = crate::net::Seats { turn: Some(humans[1]), ..before.clone().unwrap() };
+        h.host.route(&Input::default(), Some(&second), 10);
+        assert!(matches!(h.host.ctl, Ctl::Peer(_)));
+    }
+}

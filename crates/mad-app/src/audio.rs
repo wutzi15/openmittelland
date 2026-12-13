@@ -10,7 +10,15 @@ use std::{io::Cursor, path::Path};
 /// and fits the Kontor by title, so 0x0F gets 05 "Parks und Ländereien" [UNVERIFIED].
 const OGG_OF_SONG: [u8; 25] = [0, 1, 13, 14, 2, 16, 9, 22, 24, 21, 3, 20, 18, 19, 23, 5, 10, 15, 11, 4, 12, 7, 17, 8, 6];
 
+/// Ours (network game, `net.rs`): what was played, for the machines that joined.
+pub enum Sound {
+    Song(u8),
+    Wav(Vec<u8>),
+}
+
 pub struct Audio {
+    /// Ours: while a network game is hosted, every song started and sample played also goes here.
+    pub tap: Option<std::sync::mpsc::Sender<Sound>>,
     out: Option<MixerDeviceSink>,
     music: Option<Player>,
     song: Option<u8>,
@@ -31,7 +39,7 @@ pub struct Audio {
 impl Audio {
     pub fn new(enabled: bool) -> Self {
         let out = enabled.then(DeviceSinkBuilder::open_default_sink).and_then(|r| r.map_err(|e| eprintln!("audio: {e}")).ok());
-        Self { out, music: None, song: None, missing: None, want: None, midi: None, use_midi: false, music_vol: 1.0, fx_vol: 1.0, scene: vec![] }
+        Self { tap: None, out, music: None, song: None, missing: None, want: None, midi: None, use_midi: false, music_vol: 1.0, fx_vol: 1.0, scene: vec![] }
     }
 
     /// Music and digital (samples and speech) master levels, 0..127 as stored in CONFIG.DAT.
@@ -67,6 +75,7 @@ impl Audio {
             return;
         }
         self.want = Some(n);
+        self.tap(Sound::Song(n));
         // ponytail: the song is parsed and its synth built on the caller's thread (a few ms), fine for screen changes
         if self.use_midi
             && self.out.is_some()
@@ -97,6 +106,12 @@ impl Audio {
         }
     }
 
+    fn tap(&self, s: Sound) {
+        if let Some(t) = &self.tap {
+            let _ = t.send(s);
+        }
+    }
+
     /// Loops an OGG track until replaced.
     fn play_music(&mut self, path: &Path) {
         self.music = None;
@@ -121,6 +136,9 @@ impl Audio {
 
     /// Fire-and-forget WAV (speech files are plain RIFF; samples via `Sample::to_wav`).
     pub fn play_wav(&self, wav: Vec<u8>) {
+        if self.tap.is_some() {
+            self.tap(Sound::Wav(wav.clone()));
+        }
         let Some(out) = &self.out else { return };
         match Decoder::try_from(Cursor::new(wav)) {
             Ok(s) => out.mixer().add(s.amplify(self.fx_vol)),
@@ -130,6 +148,9 @@ impl Audio {
 
     /// A WAV on a voice of its own that `stop_scene` ends; voices overlap freely (mode 3).
     pub fn play_scene_wav(&mut self, wav: Vec<u8>) {
+        if self.tap.is_some() {
+            self.tap(Sound::Wav(wav.clone()));
+        }
         let Some(out) = &self.out else { return };
         match Decoder::try_from(Cursor::new(wav)) {
             Ok(s) => {

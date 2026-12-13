@@ -1,5 +1,6 @@
 //! Mittelland AD shell. Usage:
 //!   mad-app [--data DIR] [--config CONFIG.DAT] [--saves DIR] [--save-dir DIR] [--music DIR] [--soundfont FILE.sf2] [--start intro|menu|missions|players] [--mute] [--mode 2|3] [--sample NNv]
+//!   mad-app ... --host PORT | --join ADDR[:PORT] [--seat N[,N]]   (ours: network game, see `net.rs`)
 //!   mad-app ... --screenshot out.png|out.ppm [--frames N] [--mouse X,Y] [--click X,Y@TICK]... [--right X,Y@TICK]... [--type TEXT@TICK]...
 //! `--data` (or `MAD_DATA`) is the original `MITTELL` directory. With `--screenshot`, runs N fixed
 //! ticks headless (no window, no sound), then writes the 640x480 framebuffer.
@@ -13,6 +14,7 @@ mod audio;
 mod gfx;
 mod input;
 mod midi;
+mod net;
 mod prefs;
 mod screens;
 mod setup;
@@ -51,6 +53,10 @@ struct Args {
     frames: u32,
     mouse: (i32, i32),
     clicks: Vec<(u32, Event)>,
+    /// Ours (network game): host on this port, or join this address as these player numbers (bit k = player k + 1).
+    host: Option<u16>,
+    join: Option<String>,
+    seats: u8,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -69,6 +75,9 @@ fn parse_args() -> Result<Args, String> {
         frames: 1,
         mouse: (320, 240),
         clicks: vec![],
+        host: None,
+        join: None,
+        seats: 0,
     };
     let xy = |s: &str| -> Result<(i32, i32), String> {
         let (x, y) = s.split_once(',').ok_or("expected X,Y")?;
@@ -89,6 +98,13 @@ fn parse_args() -> Result<Args, String> {
             "--mode" => a.mode = Some(v()?.parse().map_err(|_| "bad --mode")?),
             "--sample" => a.sample = Some(v()?),
             "--screenshot" => a.screenshot = Some(v()?),
+            "--host" => a.host = Some(v()?.parse().map_err(|_| "bad --host port")?),
+            "--join" => a.join = Some(v()?),
+            "--seat" => {
+                for n in v()?.split(',') {
+                    a.seats |= 1 << (n.parse::<u8>().ok().filter(|n| (1..=6).contains(n)).ok_or("--seat takes player numbers 1..6")? - 1);
+                }
+            }
             "--frames" => a.frames = v()?.parse().map_err(|_| "bad --frames")?,
             "--mouse" => a.mouse = xy(&v()?)?,
             "--click" | "--right" => {
@@ -355,7 +371,18 @@ fn main() {
             Err(e) => eprintln!("{rel}: {e}"),
         }
     }
-    let screen = first_screen(&args.start, &mut Ctx { assets: &assets, audio: &mut audio, music_dir: args.music.clone() });
+    let mut ctx = Ctx { assets: &assets, audio: &mut audio, music_dir: args.music.clone() };
+    let screen = match (&args.join, args.host) {
+        (Some(addr), _) => match net::Client::connect(addr, args.seats) {
+            Ok(c) => Box::new(screens::net::NetClient::new(c, addr.clone(), &assets)) as Box<dyn Screen>,
+            Err(e) => setup::fatal(&format!("--join {addr}: {e}"), 1),
+        },
+        (None, Some(port)) => {
+            let inner = first_screen(&args.start, &mut ctx);
+            screens::net::host(&mut ctx, port, inner)
+        }
+        (None, None) => first_screen(&args.start, &mut ctx),
+    };
     let mut game = Game { frame: Frame::new(assets.palette), assets, audio, music: args.music, screen, input: Input::default() };
     game.input.mouse = args.mouse;
 

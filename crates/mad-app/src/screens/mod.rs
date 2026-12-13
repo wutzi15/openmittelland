@@ -4,6 +4,7 @@ pub mod credits;
 pub mod film;
 pub mod game;
 pub mod menu;
+pub mod net;
 pub mod placeholder;
 pub mod reveal;
 pub mod setup;
@@ -36,6 +37,10 @@ pub trait Screen {
     fn draw(&self, frame: &mut Frame, assets: &Assets, mouse: (i32, i32)) -> Option<Cursor>;
     /// The window is being closed: a running game saves as `Spiel beenden` does.
     fn on_close(&mut self, _assets: &Assets) {}
+    /// Ours (network game): the human players and whose input the screen waits for; `None` outside a game.
+    fn seats(&self) -> Option<crate::net::Seats> {
+        None
+    }
 }
 
 /// Framed window tiles, `docs/re/formats.md` §7.2: 40x40 tiles `05-11` picked by window and tile

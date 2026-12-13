@@ -66,6 +66,7 @@ OpenMittelland adds optional features the original does not have. All are off by
 | | Handelnde Konkurrenz | | computer players with a branch produce and sell |
 | | Stiftungen | | endow a building in a city where you have a branch |
 | | Wettbewerbsnamen | | names for the newspaper contest's unnamed disciplines |
+| | Netzwerkspiel | | hot seat over the local network (on this page for room; it changes no rule) |
 
 The keys work in the Kontor (some also on the Handel map or the branch screen) and only while their option is on.
 
@@ -111,6 +112,17 @@ These change the game. A save played with them can behave differently when loade
 - **Musik.** "Soundtrack" (the default) loops the OGG soundtrack. "Original (MIDI)" plays the game's own `MIDSONGS/SONGx.MID` through a General MIDI SoundFont, each song once and then silence, as the original did. OpenMittelland ships no SoundFont: put one at `soundfont.sf2` in the saves folder, pass `--soundfont <file>` (or `MAD_SOUNDFONT`), or install one at `/usr/share/soundfonts/default.sf2` or `/usr/share/sounds/sf2/FluidR3_GM.sf2`. Without one the soundtrack plays. The original was written for a Roland LAPC-I (MT-32 class); a GM SoundFont is close, not identical.
 - **Wettbewerbsnamen.** The newspaper contest names its disciplines from a table that stops after Glas, so Salz, Tuch, Silber, Pfeffer and Waffen show up nameless ("„ Tuch“"; the original prints garbage there). With this on they read "Das reinste Salz", "Das feinste Tuch", "Das edelste Silber", "Der schärfste Pfeffer" and "Die besten Waffen", in the entry window and in the results.
 
+#### Network game
+
+Hot seat over a local network: several machines, one game. Turn on Extras → Hausregeln → "Netzwerkspiel"; the start menu then has the line "Netzwerkspiel". Every machine needs its own copy of the game files.
+
+- **Host.** "Spiel eröffnen" opens port 16000 (another free port if it is taken) and returns to the start menu. Start or load a game as usual. A line at the bottom shows the address the others type, for example `192.168.2.10:16000`; F9 shows it again. The host's firewall must allow incoming TCP connections on that port (macOS and Windows ask on the first start; say yes). The game runs on the host only, and the host saves and loads as in a normal game.
+- **Join.** "Spiel beitreten": type the host's address, click the player numbers this machine plays (player 1 is the first player in turn order, and so on) and "Verbinden". No number means watching. A number another machine already plays is not given twice. Joining works at any time, also in the middle of a game.
+- **Playing.** Every machine shows the host's screen and hears its music and speech. The machine whose player is due has the pointer; clicks and keys from the others are dropped. A line tells whose turn it is. Players nobody claimed play at the host. A question that names a player (an election vote, a judge's vote, trial money, a duel) goes to that player's machine. In menus, in the player setup and in the year-end scenes that name nobody (the auction, battles, the plea in court) every playing machine may click, as everybody could at one keyboard.
+- **Leaving.** F10 leaves on a joined machine. When a machine leaves or its connection breaks, its players are played at the host until it joins again with the same numbers. F8 on the host drops the machine whose player is due (for a player who walked away).
+
+Limits: one screen for all, as in hot seat, so nobody looks at his own Kontor while another plays. The picture is sent uncompressed, which wants a local network (a film takes a few MB per second). There is no password and no encryption: anybody who reaches the port can join, and a joined player can use the host's menus (save, load, quit, Extras) while it is his turn. Use it in a network you trust; across the internet use a VPN. `--host <port>` and `--join <address> --seat <numbers>` do the same without the menu and need no Extras option.
+
 Command-line options:
 
 | option | effect |
@@ -122,6 +134,8 @@ Command-line options:
 | `--start intro\|menu\|missions\|players` | the first screen (default: the intro) |
 | `--mute` | no sound |
 | `--save-dir <folder>` | where saves and options are written |
+| `--host <port>` | host a network game on this TCP port |
+| `--join <address[:port]>` `--seat <n[,n]>` | join a network game as these player numbers (no `--seat`: watch) |
 
 ## Building
 

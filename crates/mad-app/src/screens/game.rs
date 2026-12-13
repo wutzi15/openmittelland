@@ -10,6 +10,7 @@ mod draw;
 mod elect;
 mod form;
 mod menus;
+mod net;
 mod report;
 mod rooms;
 mod scenes;

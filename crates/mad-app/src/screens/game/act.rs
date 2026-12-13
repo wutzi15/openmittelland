@@ -535,6 +535,7 @@ impl Game {
                             Pref::DebtMercy => p.debt_mercy ^= true,
                             Pref::MoreWorkers => p.more_workers ^= true,
                             Pref::SeedChoice => p.seed_choice ^= true,
+                            Pref::Network => p.network ^= true,
                             Pref::SellAll => p.sell_all ^= true,
                             Pref::Ledger => p.ledger ^= true,
                             Pref::PriceTable => p.price_table ^= true,

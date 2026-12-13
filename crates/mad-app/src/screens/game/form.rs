@@ -204,6 +204,7 @@ pub(super) enum Pref {
     DebtMercy,
     MoreWorkers,
     SeedChoice,
+    Network,
     SellAll,
     Ledger,
     PriceTable,

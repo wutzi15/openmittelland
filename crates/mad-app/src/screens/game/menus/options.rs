@@ -115,6 +115,8 @@ impl Game {
                         (tr("Handelnde Konkurrenz:", "Trading rivals:"), on(p.rival_traders), RivalTraders),
                         (tr("Stiftungen:", "Endowments:"), on(p.late_sinks), LateSinks),
                         (tr("Wettbewerbsnamen:", "Contest names:"), on(p.contest_names), ContestNames),
+                        // no house rule, but the first page is full
+                        (tr("Netzwerkspiel:", "Network game:"), on(p.network), Network),
                     ]
                 };
                 let title = [tr("Extras", "Extras"), tr("Extras: Hilfen", "Extras: helpers"), tr("Extras: Hausregeln", "Extras: house rules")][page as usize % 3].clone();
