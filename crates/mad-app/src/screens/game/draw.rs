@@ -69,13 +69,19 @@ impl Game {
                 _ => rows.push((y, r)),
             }
         }
+        let (ox, oy) = (80, 20);
+        let own = self.me().is_some_and(|h| self.st.branch_at(h, c as usize).is_some());
+        // ours (`late_sinks`): the endowment item is the last one, after a line end; its rows are no Lager line
+        if own && self.st.house.late_sinks && self.st.cities[c as usize].siege() == 0 && !w.laid.items.is_empty() {
+            let it = w.item_rect(w.laid.items.len() - 1);
+            rows.retain(|r| r.0 + oy + 10 < it.y);
+        }
         // Begehrte Güter is the row before the blank gap above the Lager line (which may wrap to two rows)
         let Some(n) = rows.windows(2).rposition(|w| w[1].0 - w[0].0 > 30).map(|i| i + 2) else { return };
         if n < 6 {
             return;
         }
         let city = &self.st.cities[c as usize];
-        let (ox, oy) = (80, 20);
         // rules-48 §1: one good per group of five, the best by yield (Hauptproduktion) and by price · 100 / (7 + g)
         // (Begehrte Güter), strict `>` from 0 so ties and all-zero groups keep the lower good
         let best = |v: &dyn Fn(usize) -> i32| -> Vec<usize> {
@@ -92,7 +98,6 @@ impl Game {
         }
         // the Lager item's icon ICON2F at the item's start (live A/B capture)
         // (an only branch has no Lager item: the item there is ours, the endowment)
-        let own = self.me().is_some_and(|h| self.st.branch_at(h, c as usize).is_some());
         if !w.laid.items.is_empty() && !(own && self.me().is_some_and(|h| self.st.branches(h) <= 1)) {
             let it = w.item_rect(0);
             frame.blit(&assets.icon(if own { 0x30 } else { 0x2F })[0], it.x, it.y - ICON_DY); // open / close (formats §11.2)

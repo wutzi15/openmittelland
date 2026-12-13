@@ -280,6 +280,17 @@ fn real_extras_house_rules_and_guards() {
     g.st.persons[h].set_cash_raw(cost + 100);
     g.open(&assets, Menu::City(c));
     shot(&g, &assets, "endow_city");
+    // the only branch: the endowment half a line under the Lager text, inside the frame; none under siege
+    let Some(p @ Popup::Choice { rect, .. }) = g.popups.front() else { panic!() };
+    assert!(p.window(&assets, &[]).unwrap().laid.height <= rect[3] - text::INSET);
+    g.st.cities[c as usize].set_siege(1);
+    g.popups.clear();
+    g.open(&assets, Menu::City(c));
+    let Some(p @ Popup::Choice { rect, .. }) = g.popups.front() else { panic!() };
+    assert!(!front(&g).contains("stiften") && p.window(&assets, &[]).unwrap().laid.height <= rect[3] - text::INSET);
+    shot(&g, &assets, "endow_city_siege");
+    g.st.cities[c as usize].set_siege(0);
+    g.popups.clear();
     // with a second branch the Lager line is the close item: both lines stand in the window
     let other = (0..10u8).find(|&x| x != c && g.st.rights_holder(x as usize).is_none()).unwrap();
     g.popups.clear();

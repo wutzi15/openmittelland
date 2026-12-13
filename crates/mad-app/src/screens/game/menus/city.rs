@@ -70,8 +70,9 @@ impl Game {
                         f.icon_item(&format!("Lager für {} Taler eröffnen", dotted(price)), act)
                     }
                 };
-                // ours (house rule `late_sinks`): the endowment, where the player has a branch
-                if self.st.house.late_sinks && self.st.branch_at(h, c as usize).is_some() {
+                // ours (house rule `late_sinks`): the endowment, where the player has a branch; not under siege (the
+                // Belagerung row leaves no room for it, and a besieged city has other worries)
+                if self.st.house.late_sinks && self.st.branch_at(h, c as usize).is_some() && self.st.cities[c as usize].siege() == 0 {
                     let pr = assets.prefs.borrow();
                     let (name, cost) = (self.loc(c), dotted(self.st.endow_cost(c as usize)));
                     let boxed = |s: String| Action::Boxed([b"$C".as_slice(), &t(&s)].concat(), [140, 160, 360, 160]);
@@ -83,9 +84,9 @@ impl Game {
                         Err("the city wants for nothing") => boxed(pr.tr(&format!("{name} fehlt es an nichts mehr: die Stadt nimmt keine Stiftung an."), &format!("{name} wants for nothing: the city takes no endowment.")).to_string()),
                         Err(_) => boxed(pr.tr(&format!("Ein Bauwerk für {name} kostet {cost} Taler. So viel habt Ihr nicht."), &format!("A building for {name} costs {cost} Taler. You do not have that much.")).to_string()),
                     };
-                    // on its own row right under the Lager line (the close item has no line end; a wider gap would be taken for
-                    // the one above the Lager line by `draw_city_extras`)
-                    f.raw(if self.st.branches(h) > 1 { b"$N$C".as_slice() } else { b"$C" }).item(t(pr.tr(&format!("Bauwerk für {cost} Taler stiften"), &format!("Endow a building for {cost} Taler"))), act);
+                    // on its own row: right under the Lager close item (no line end), half a line under the only
+                    // branch's Lager text (`draw_city_extras` leaves the rows from this item on out of its layout)
+                    f.raw(if self.st.branches(h) > 1 { b"$N$C".as_slice() } else { b"$Z$C" }).item(t(pr.tr(&format!("Bauwerk für {cost} Taler stiften"), &format!("Endow a building for {cost} Taler"))), act);
                 }
                 self.popups.push_back(f.popup_at([80, 20, 480, 440]).with_menu(m));
             }
