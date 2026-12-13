@@ -8,13 +8,26 @@ use crate::{Ask, Choices, Event};
 const BUILDINGS: [i32; 5] = [100000, 50000, 25000, 10000, 5000];
 
 impl State {
+    /// The cost a privilege dialog shows (rules-38 §2.9-§2.17): `standing` of the holder (86: of the player).
+    pub fn privilege_cost(&mut self, player: usize, holder: usize, code: u8) -> i32 {
+        match code {
+            48 | 74 | 79 | 55 => self.standing(holder, 20),
+            53 | 54 | 84 | 80 | 81 => self.standing(holder, 30),
+            86 => self.standing(player, 10),
+            85 => self.standing(holder, 35),
+            _ => 0,
+        }
+    }
+
     /// Run privilege `code` held by `holder` (the player or someone the player blackmails), paid by
     /// `player`. Arguments by code: 9 a = city (the building is asked); 14..17, 22, 31, 32, 51, 61, 71
     /// a = delta; 25 a = insurance bit value (1, 2, 4, 8); 28, 29 a = city, b = army size;
-    /// 48/74/79, 58, 80, 81, 85 a = target person (58: b = amount; 80: b = second person);
-    /// 48/74/79, 53, 54/84, 55/86, 85 b = the cost `Command::PrivilegeView` drew; 54/84 a = religion.
+    /// 48/74/79, 58, 80, 81, 85 a = target person (58: b = amount 0..9999; 80: b = second person); 54/84 a = religion.
+    /// 48/74/79, 53, 54/84, 55/86, 85 charge the cost `Command::PrivilegeView` drew for this holder and code (drawn
+    /// here when the view was skipped); a `b` sent for them is ignored.
     pub fn use_privilege(&mut self, player: usize, holder: usize, code: u8, a: i32, b: i32, ch: &mut dyn Choices) -> Vec<Event> {
         let mut ev = vec![];
+        let viewed = self.priv_cost.take().filter(|&(x, c, _)| x as usize == holder && c == code).map(|v| v.2);
         if holder != player && self.persons[holder].favour(player) <= 100 {
             return vec![Event::Refused("not blackmailed")];
         }
@@ -24,6 +37,10 @@ impl State {
         let loc = self.persons[holder].loc() as usize;
         let county = if loc < CITIES { crate::economy::COUNTY[loc] as usize } else { loc };
         let target = (a as usize).min(PERSONS - 1);
+        let cost = match code {
+            48 | 74 | 79 | 53 | 54 | 84 | 55 | 86 | 85 => viewed.unwrap_or_else(|| self.privilege_cost(player, holder, code)),
+            _ => 0,
+        };
         match code {
             1 => ev.push(Event::Health { level: 11 - (self.persons[player].life() / 2).min(11) }),
             9 => {
@@ -104,7 +121,9 @@ impl State {
             }
             28 | 29 => {
                 let c = (a as usize).min(9) as u8;
-                let n = b.clamp(0, 50000);
+                // rules-38 §2.6/2.7: the army spinner runs from N0 = population / 6 (relief: / 10) to 50000
+                let n0 = (self.cities[c as usize].population() / if code == 28 { 6 } else { 10 }).min(50000) as i32;
+                let n = b.clamp(n0, 50000);
                 let sieges = self.heap.all(25, ANY, ANY);
                 let besieged = sieges.iter().any(|&i| self.heap.recs[i][4] == c);
                 let mine = sieges.iter().filter(|&&i| self.heap.recs[i][1] as usize == player).count();
@@ -128,7 +147,7 @@ impl State {
                 } else {
                     self.globals.set_b(ga::WORKERS_GONE, 1);
                     // the cost shown when the dialog opened (`Command::PrivilegeView`)
-                    self.pay(player, b);
+                    self.pay(player, cost);
                     let keep = match code {
                         48 => 80,
                         74 => 70,
@@ -142,7 +161,7 @@ impl State {
                 }
             }
             53 if (10..13).contains(&county) => {
-                self.pay(player, b);
+                self.pay(player, cost);
                 match self.heap.all(23, ANY, ANY).into_iter().find(|&i| self.heap.recs[i][4] as usize == county) {
                     Some(i) => self.heap.recs[i][3] = 5,
                     None => {
@@ -154,7 +173,7 @@ impl State {
                 self.turn_flag(0x08);
             }
             54 | 84 => {
-                self.pay(player, b);
+                self.pay(player, cost);
                 if let Some(i) = self.heap.alloc(24, holder as u8, NONE, 5) {
                     self.heap.recs[i][4] = loc as u8;
                     self.heap.recs[i][5] = (a as u8).min(1);
@@ -162,10 +181,12 @@ impl State {
                 self.turn_flag(0x08);
             }
             55 | 86 => {
-                self.pay(player, b);
+                self.pay(player, cost);
                 self.divine(&mut ev);
             }
-            58 if target != player => {
+            // rules-38 §2.14: the spinner forwards 0..9999 Taler; 0 does nothing
+            58 if target != player && b > 0 => {
+                let b = b.min(9999);
                 self.pay(player, b / 5);
                 self.add_cash(target, b);
                 let l = self.persons[target].loc();
@@ -193,7 +214,7 @@ impl State {
                 }
             },
             85 => {
-                self.pay(player, b);
+                self.pay(player, cost);
                 if target != player {
                     for x in 0..PERSONS {
                         if self.persons[x].used() && self.persons[x].church() {
@@ -248,6 +269,51 @@ mod tests {
         st.use_privilege(h, h, 22, 100, 0, &mut crate::Auto);
         assert_eq!(st.cities[2].tax(), 33);
         assert_eq!(st.use_privilege(h, h, 56, 0, 0, &mut crate::Auto), vec![Event::Refused("no such privilege")]);
+    }
+
+    /// Amounts come from the sim: 58 forwards 0..9999 (a negative amount does nothing), and a cost privilege charges
+    /// what `PrivilegeView` drew, whatever `b` says.
+    #[test]
+    fn rules38_amounts_from_the_sim() {
+        let mut st = State::new_game(5, 3, &[HumanSetup::test(6)]).unwrap();
+        st.run(&mut crate::Auto);
+        let h = st.current as usize;
+        let place = |st: &mut State, loc: u8, idx: u8| {
+            if let Some(old) = st.holder(loc as usize, idx as usize) {
+                st.persons[old].set_idx(15);
+                st.persons[old].set_loc(0);
+            }
+            st.persons[h].set_loc(loc);
+            st.persons[h].set_idx(idx);
+        };
+        place(&mut st, 13, 5);
+        assert_ne!(privilege(&st, h, 58), 0);
+        let t = st.computers().next().unwrap();
+        let (c0, t0) = (st.persons[h].cash(), st.persons[t].cash());
+        st.use_privilege(h, h, 58, t as i32, -500_000, &mut crate::Auto);
+        assert_eq!((st.persons[h].cash(), st.persons[t].cash()), (c0, t0));
+        st.use_privilege(h, h, 58, t as i32, 500_000, &mut crate::Auto);
+        assert_eq!((st.persons[h].cash(), st.persons[t].cash()), (c0 - 1999, t0 + 9999));
+        // the first office with a cost privilege
+        let (loc, idx, code) = (0..14u8)
+            .flat_map(|l| (0..13u8).map(move |i| (l, i)))
+            .find_map(|(l, i)| {
+                let mut s2 = st.clone();
+                s2.persons[h].set_loc(l);
+                s2.persons[h].set_idx(i);
+                [48u8, 53, 55, 85].into_iter().find(|&c| privilege(&s2, h, c) != 0).map(|c| (l, i, c))
+            })
+            .unwrap();
+        place(&mut st, loc, idx);
+        st.globals.set_b(ga::WORKERS_GONE, 0);
+        let ev = st.apply(crate::Command::PrivilegeView { holder: h as u8, code }, &mut crate::Auto);
+        let cost = ev.iter().find_map(|e| if let Event::PrivCost { cost, .. } = e { Some(*cost) } else { None }).unwrap();
+        let c0 = st.persons[h].cash();
+        let mut probe = st.clone();
+        st.use_privilege(h, h, code, t as i32, -1_000_000, &mut crate::Auto);
+        probe.use_privilege(h, h, code, t as i32, cost, &mut crate::Auto);
+        assert!(st.persons[h].cash() < c0, "code {code} paid nothing");
+        assert_eq!(st.persons[h].cash(), probe.persons[h].cash());
     }
 
     /// rules-05 §7.1 testament cycle with two children: 0 → 1 → Erzbistum → 0.

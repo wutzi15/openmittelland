@@ -675,8 +675,7 @@ impl Battle {
         (c < self.men.len()).then_some(c)
     }
 
-    fn musket(&mut self, m: usize, d: usize, rng: &mut Rng) -> bool {
-        let _ = rng;
+    fn musket(&mut self, m: usize, d: usize) -> bool {
         let a0 = (4 * d as i32 + 4) % 32;
         let me = self.men[m].clone();
         for k in 0..32i32 {
@@ -788,7 +787,7 @@ impl Battle {
             0 | 7 => {
                 let (r, d, c) = self.path(if me.typ == 8 { 5 } else { 0 }, m);
                 if matches!(me.typ, 1 | 6) && tactic == 0 && (1..=3).contains(&r) {
-                    if !self.musket(m, d, rng) {
+                    if !self.musket(m, d) {
                         self.go_idle(m);
                     }
                 } else if r == EMPTY || r == 0 {

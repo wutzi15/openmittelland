@@ -493,7 +493,7 @@ fn real_kreditbuch_lines() {
     g.popups.clear();
     let h = g.me().unwrap();
     let c = (0..mad_sim::state::PERSONS).find(|&p| g.st.persons[p].used() && !g.st.persons[p].human()).unwrap() as u8;
-    for (years, amount) in [(5u8, 12000u32), (2, 3000)] {
+    for (years, amount) in [(5u8, 12000u32), (2, 3000), (7, 450), (4, 80000)] {
         let i = g.st.heap.alloc(56, h as u8, 0xFF, years).unwrap();
         let r = &mut g.st.heap.recs[i];
         r[4] = c;
@@ -502,5 +502,71 @@ fn real_kreditbuch_lines() {
     }
     g.room = Some(Room::Kreditbuch);
     shot(&g, &assets, "kreditbuch");
-    assert!(rooms::kreditbuch_ok(&g.room_def(&assets, Room::Kreditbuch)));
+    let d = g.room_def(&assets, Room::Kreditbuch);
+    assert!(rooms::kreditbuch_ok(&d));
+    // four loans: two per page, all "Kredit tilgen" icons on the book
+    let xs: Vec<i32> = d.hots.iter().map(|h| h.rect[0]).collect();
+    assert!(xs.len() == 4 && xs[..2].iter().all(|&x| x < 320) && xs[2..].iter().all(|&x| x > 320) && d.hots.iter().all(|h| h.rect[1] + h.rect[3] <= 480), "{:?}", d.hots.iter().map(|h| h.rect).collect::<Vec<_>>());
+}
+
+/// Hot seat: the rest of a turn-end report after a question keeps the ended turn's player in the banner and his
+/// cash after the bill; the next player's windows show the next player.
+#[test]
+fn real_report_banner_follows_owner() {
+    let Some(assets) = test_assets() else { return };
+    let ps = [mad_sim::world::HumanSetup { name: "Hinz".into(), ..mad_sim::world::HumanSetup::test(3) }, mad_sim::world::HumanSetup { name: "Kunz".into(), hotkey: b'b', ..mad_sim::world::HumanSetup::test(4) }];
+    let mut g = Game::start(&assets, State::new_game(7, 3, &ps).unwrap());
+    let a = g.me().unwrap();
+    let b = (0..g.st.persons.len()).find(|&p| p != a && g.st.persons[p].human()).unwrap();
+    g.popups.clear();
+    (g.turn_of, g.st.current, g.turn_end.pending_cash) = (Some(a), b as u8, Some(1234));
+    g.report(&assets, vec![SimEvent::Fine { person: a as u8, amount: 120 }, SimEvent::TurnStart { person: b as u8, year: 1600 }], vec![]);
+    (g.turn_of, g.turn_end.pending_cash) = (None, None);
+    assert!(matches!(g.popups.front(), Some(Popup::Report(_))));
+    let banner = plain(&g.banner_text(b"x"));
+    assert!(banner.contains("Hinz") && plain(&g.gold_text()).contains("1.234"), "{banner}");
+    shot(&g, &assets, "owner_report");
+    g.popups.pop_front();
+    g.release_held();
+    assert!(plain(&g.banner_text(b"x")).contains("Kunz") && g.owned.is_empty());
+}
+
+/// A bankrupt player's bill, seizure lines and dungeon scene name him, not whoever the cleared slot reads as.
+#[test]
+fn real_bankrupt_names_player() {
+    let Some(assets) = test_assets() else { return };
+    let ps = [mad_sim::world::HumanSetup { name: "Hinz".into(), ..mad_sim::world::HumanSetup::test(3) }];
+    let mut g = Game::start(&assets, State::new_game(7, 3, &ps).unwrap());
+    let h = g.me().unwrap();
+    let old = g.st.clone();
+    mad_sim::family::person_clear(&mut g.st, h);
+    g.popups.clear();
+    (g.before, g.turn_of) = (Some(old.persons), Some(h));
+    let bill = SimEvent::Bill { wages: 100, troops: 0, robbers: 0, means: 0, transport: 0, toll: 0, directors: 0, tax: 0, tithe: 0, spies: 0, saboteurs: 0, interest: 0, insurance: 0, cash: -500 };
+    g.report(&assets, vec![bill, SimEvent::Seized { person: h as u8, goods: 5, transporters: 0, storage: 0 }, SimEvent::Bankrupt { person: h as u8, name: "Hinz".into() }], vec![]);
+    (g.before, g.turn_of) = (None, None);
+    g.release_held();
+    assert!(matches!(g.popups.front(), Some(Popup::Bill(..))));
+    assert!(plain(&g.banner_text(b"x")).contains("Hinz"), "{}", plain(&g.banner_text(b"x")));
+    shot(&g, &assets, "bankrupt_bill");
+    g.popups.pop_front();
+    let Some(Popup::Report(l)) = g.popups.front() else { panic!("{:?}", g.popups.len()) };
+    assert!(l[0].contains("Hinz") && !l[0].contains("Agnes"), "{}", l[0]);
+    assert!(matches!(g.popups.get(1), Some(Popup::Scene { pic: 0xBA, .. })));
+    g.popups.clear();
+    g.release_held();
+    assert!(g.gone.is_empty());
+}
+
+/// Ours (`prefs.debt_mercy`): the debt warning does not threaten the last branch the house rule keeps.
+#[test]
+fn real_debt_warning_mercy() {
+    let Some(assets) = test_assets() else { return };
+    let mut g = Game::start(&assets, State::new_game(1, 3, &[mad_sim::world::HumanSetup::test(1)]).unwrap());
+    let h = g.me().unwrap();
+    g.st.persons[h].set_cash_raw(-1_000_000);
+    let lines = |g: &Game| g.warning_lines(&assets, h).join(" ");
+    assert!(lines(&g).contains("letzte Niederlassung verloren"), "{}", lines(&g));
+    g.st.house.debt_mercy = true;
+    assert!(!lines(&g).contains("verloren") && lines(&g).contains("Geschworenen"), "{}", lines(&g));
 }

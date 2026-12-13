@@ -190,6 +190,47 @@ impl State {
     }
 }
 
+// ---- sales (§4.4, rules-11 §3; house rule `slippage`) ----
+
+/// The slippage curve: what `q` units fetch at list price `price` in a city of `pop` people where `s` units were
+/// sold before. Unit x sells at `price * (pop - x) / pop`, at a quarter of the price from `x = 3/4 pop` on.
+pub fn slipped(price: u64, pop: u64, s: u64, q: u64) -> u64 {
+    let pop = pop.max(1);
+    // units on the falling line: the area under it from s to s + a
+    let a = q.min((pop * 3 / 4).saturating_sub(s));
+    let line = if a > 0 { a * price * (2 * pop - 2 * s - a) / (2 * pop) } else { 0 };
+    line + (q - a) * price / 4
+}
+
+impl State {
+    /// Taler per unit a human gets on top of the city price (a type-42 record with counter below 7).
+    pub fn sale_bonus(&self, h: usize) -> u32 {
+        if self.heap.all(42, h as u8, ANY).into_iter().any(|i| self.heap.recs[i][3] < 7) { 2 } else { 0 }
+    }
+
+    /// What `q` units of good g fetch in city c now, at `bonus` Taler per unit on top of the price: `q * (price + bonus)`.
+    /// House rule `slippage`: every unit already sold there this turn (`sold`, all sellers) lowers the next one's
+    /// price in a straight line, `(price + bonus) * (pop - sold) / pop`, down to a quarter of the price once three
+    /// quarters of the population are supplied. A split sale fetches the same (up to rounding). The list price itself
+    /// only moves at the turn end, where `prices_update` reads the same `sold`.
+    pub fn sale_revenue(&self, c: usize, g: usize, q: u32, bonus: u32) -> u32 {
+        let price = self.cities[c].price(g) as u64 + bonus as u64;
+        let q = q as u64;
+        if !self.house.slippage {
+            return (q * price) as u32;
+        }
+        slipped(price, self.cities[c].population() as u64, self.cities[c].sold(g) as u64, q) as u32
+    }
+
+    /// Sell `q` units in city c: the revenue of `sale_revenue`, and the city's sold count grows.
+    pub fn market_sale(&mut self, c: usize, g: usize, q: u32, bonus: u32) -> u32 {
+        let rev = self.sale_revenue(c, g, q, bonus);
+        let sold = self.cities[c].sold(g) + q;
+        self.cities[c].set_sold(g, sold);
+        rev
+    }
+}
+
 // ---- production (§3) ----
 
 /// Order slot (§3.1): byte 0 type, 1..2 qty, 3 good, 4 workers/count, 5 means/transporter, 6 dest, 7 status.
@@ -340,7 +381,8 @@ impl State {
         let cnt = 0 < count && count <= b.trans(t) as i32;
         match kind {
             2..=5 => {
-                let base = 0 < qty
+                let base = dest < CITIES
+                    && 0 < qty
                     && qty <= b.stock(g) as i32
                     && qty <= CAP[t] * count
                     && cnt
@@ -620,6 +662,34 @@ mod tests {
         assert_eq!(st.persons[0].cash(), -49_999_995);
         st.pay(0, 1);
         assert_eq!(st.persons[0].cash(), -CASH_LIMIT);
+    }
+
+    /// House rule `slippage`: the first unit sells at the list price, the price falls in a line to a quarter at
+    /// three quarters of the population, a split sale fetches the same, and off it is `q * price`.
+    #[test]
+    fn house_slippage_curve() {
+        let mut st = State::new_game(3, 3, &[crate::world::HumanSetup::test(3)]).unwrap();
+        let h = st.current as usize;
+        let b = st.branch_at(h, 3).unwrap();
+        st.cities[3].set_population(4000);
+        st.cities[3].set_price(0, 20);
+        st.cities[3].set_sold(0, 0);
+        assert_eq!(st.sale_revenue(3, 0, 1000, 0), 20_000);
+        st.house.slippage = true;
+        // 1000 of 4000: the mean factor is 7/8; the bonus slips with the price
+        assert_eq!(st.sale_revenue(3, 0, 1000, 0), 17_500);
+        assert_eq!(st.sale_revenue(3, 0, 1000, 2), 19_250);
+        assert_eq!(st.sale_revenue(3, 0, 1, 0), 19);
+        // 3000 on the line (mean factor 5/8), then a quarter of the price
+        assert_eq!(st.sale_revenue(3, 0, 5000, 0), 3000 * 20 * 5 / 8 + 2000 * 5);
+        // split in two through the Kontor: same total, same sold count
+        st.props[b].set_stock(0, 5000);
+        let rng = st.rng;
+        let rev = st.sell_local(h, b, Some(0), 1800) + st.sell_local(h, b, Some(0), 3200);
+        assert_eq!((rev, st.cities[3].sold(0), st.globals.sales(0, 3), st.rng), (47_500, 5000, 47_500, rng));
+        // a count above the population (only clamped at the turn end) does not underflow
+        st.cities[3].set_sold(0, 9000);
+        assert_eq!(st.sale_revenue(3, 0, 10, 0), 50);
     }
 
     /// rules-55 §2: a castle never gives away, but add_goods still draws rand(100) and clamps to 9999,

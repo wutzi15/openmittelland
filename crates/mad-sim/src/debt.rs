@@ -180,7 +180,8 @@ impl State {
     fn jury(&mut self, h: usize, debt0: i32, nw0: i32, b_left: usize, ch: &mut dyn Choices, ev: &mut Vec<Event>) {
         // the turn-end lines so far (a gift's reaction among them) come before the court (rules-63 §2 order)
         ch.show(ev);
-        let x = ch.ask(&Ask::JuryBribe { person: h as u8, county: Self::jury_county(self.persons[h].loc()) }) as i32;
+        // the step input (rules-02 §10.3) has no documented range; 0..99999 keeps an answer from paying the player
+        let x = ch.ask(&Ask::JuryBribe { person: h as u8, county: Self::jury_county(self.persons[h].loc()) }).min(99_999) as i32;
         self.pay(h, x);
         let pg = ((debt0 as i64 - x as i64) * 100 / nw0.max(1) as i64 + 50).max(0) as u32;
         self.r(4);

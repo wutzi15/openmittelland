@@ -314,7 +314,12 @@ impl Game {
                 let loans = self.st.heap.all(56, h as u8, mad_sim::heap::ANY);
                 // the page starts half a line lower, with or without loans (live A/B: no-debts line and a loan line)
                 let mut text = b"$t$|$4H$10>$56<$Z".to_vec();
-                for &i in &loans {
+                for (k, &i) in loans.iter().enumerate() {
+                    // a page holds two entries (rules-11 §2: at most four loans); the third goes on the right page
+                    // (formats §10.2's right-page margins) instead of running off the left one
+                    if k == 2 {
+                        text.extend_from_slice(b"$|$4H$56>$10<$Z");
+                    }
                     let r = &self.st.heap.recs[i];
                     // formats §10.2: EXE 0xBFEA0, or 0xBFE44 with the year highlighted when at most 2 years are left
                     // (rules-11); `%qe` = sein/ihr + e of the lender; `%j` is the clickable icon 0x6A, top-left at (pen x,

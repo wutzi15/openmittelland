@@ -356,6 +356,8 @@ pub struct State {
     pub last_person: u8,
     /// amount a fate text shows that was not paid (kinds 50, 54); -1 when unused (report aid, not saved)
     pub last_amount: i32,
+    /// (holder, code, cost) the last `Command::PrivilegeView` drew; the privilege charges it (rules-38 §2). Not saved.
+    pub priv_cost: Option<(u8, u8, i32)>,
     /// `SZENARIO.DAT` (5 x 46 x 30 bytes) from the user's install; empty = battles not simulated.
     /// Game data, not state: not saved.
     pub szenario: Vec<u8>,
@@ -374,11 +376,20 @@ pub struct House {
     /// Largest worker count of a production order (the original: 40). Above 40 the workers past the yearly cap no
     /// longer count half (`production_output`).
     pub max_workers: u8,
+    /// A house with living children never dies out: the eldest becomes main heir when the heir dies, or when the head
+    /// dies without one (`State::auto_heir`).
+    pub auto_heir: bool,
+    /// Bulk sales lower the price within the turn (`State::sale_revenue`).
+    pub slippage: bool,
+    /// Computer persons with a branch produce and sell goods (`rivals.rs`).
+    pub rival_traders: bool,
+    /// `Command::Endow`: pay for a public building in a city (`State::endow_cost`).
+    pub late_sinks: bool,
 }
 
 impl Default for House {
     fn default() -> Self {
-        Self { debt_mercy: false, max_workers: 40 }
+        Self { debt_mercy: false, max_workers: 40, auto_heir: false, slippage: false, rival_traders: false, late_sinks: false }
     }
 }
 
@@ -405,6 +416,7 @@ impl State {
             informant_gate: false,
             last_person: 0xFF,
             last_amount: -1,
+            priv_cost: None,
             szenario: vec![],
             replays: vec![],
             house: House::default(),

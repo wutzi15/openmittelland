@@ -204,6 +204,13 @@ pub fn to_frame(r: Rect, px: f64, py: f64) -> Option<(i32, i32)> {
     Some(((x * W as f64 / r.w as f64) as i32, (y * H as f64 / r.h as f64) as i32))
 }
 
+/// Window pixel to framebuffer pixel, clamped to the picture's edge (the pointer over the letterbox bars).
+pub fn to_frame_clamped(r: Rect, px: f64, py: f64) -> (i32, i32) {
+    let x = (px - r.x as f64).clamp(0.0, r.w as f64 - 1.0);
+    let y = (py - r.y as f64).clamp(0.0, r.h as f64 - 1.0);
+    ((x * W as f64 / r.w as f64) as i32, (y * H as f64 / r.h as f64) as i32)
+}
+
 pub fn write_screenshot(path: &str, frame: &Frame) -> std::io::Result<()> {
     let rgb = frame.to_rgb();
     if path.to_ascii_lowercase().ends_with(".png") {
@@ -242,6 +249,10 @@ mod tests {
         assert_eq!(to_frame(r, 1599.9, 1019.9), Some((639, 479)));
         assert_eq!(to_frame(r, 319.0, 500.0), None);
         assert_eq!(to_frame(r, 1600.0, 500.0), None);
+        // over the bars the pointer stays at the edge
+        assert_eq!(to_frame_clamped(r, 100.0, 0.0), (0, 0));
+        assert_eq!(to_frame_clamped(r, 1900.0, 1079.0), (639, 479));
+        assert_eq!(to_frame_clamped(r, 1599.9, 1019.9), (639, 479));
     }
 
     #[test]

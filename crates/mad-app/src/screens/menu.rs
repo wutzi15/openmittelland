@@ -297,14 +297,17 @@ pub fn load_game(assets: &Assets, slot: u8, rng: Option<mad_sim::rng::Rng>) -> B
 /// Loads a save in the GAMEn.DAT format. The save holds no RNG state: a load inside a running game keeps `rng`,
 /// one from the menu starts at the session's clock seed.
 fn load_path(assets: &Assets, path: &std::path::Path, rng: Option<mad_sim::rng::Rng>) -> Box<dyn Screen> {
-    let st = std::fs::read(path).map_err(|e| e.to_string()).and_then(|d| mad_sim::State::from_game_dat(&d, 1));
-    match st {
-        Ok(mut st) => {
-            st.rng = rng.unwrap_or_else(|| mad_sim::rng::Rng::new(super::setup::clock_seed()));
-            Box::new(Game::start(assets, st))
-        }
-        Err(e) => Box::new(Placeholder::new(&format!("{}: {e}", path.display()))),
+    match read_save(assets, path, rng) {
+        Ok(g) => Box::new(g),
+        Err(e) => Box::new(Placeholder::new(&e)),
     }
+}
+
+/// The game in a save, or why it cannot be read (a load inside a running game shows that and goes on).
+pub fn read_save(assets: &Assets, path: &std::path::Path, rng: Option<mad_sim::rng::Rng>) -> Result<Game, String> {
+    let mut st = std::fs::read(path).map_err(|e| e.to_string()).and_then(|d| mad_sim::State::from_game_dat(&d, 1)).map_err(|e| format!("{}: {e}", path.display()))?;
+    st.rng = rng.unwrap_or_else(|| mad_sim::rng::Rng::new(super::setup::clock_seed()));
+    Ok(Game::start(assets, st))
 }
 
 #[cfg(test)]

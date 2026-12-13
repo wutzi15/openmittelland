@@ -86,7 +86,7 @@ mod tests {
     #[test]
     fn real_credits_run() {
         let Ok(root) = std::env::var("MAD_DATA") else { return };
-        let assets = Assets::load(root.into(), None, None).unwrap();
+        let assets = Assets::load(root.into(), None, None, None).unwrap();
         let mut c = Credits::new(&assets, 1, 0);
         assert_eq!(c.lines.len(), LINES);
         let mut audio = crate::audio::Audio::new(false);

@@ -145,6 +145,19 @@ fn real_extras_log_orders_confirm() {
     g.open(&assets, Menu::Log(1));
     shot(&g, &assets, "log1");
     g.popups.clear();
+    // long words wrap early: every page still fits its window with the page links
+    for n in 0..40 {
+        g.log.push((1604, format!("Eintrag {n}: {}", "Handelsniederlassungen Ab ".repeat(n as usize % 7 + 1))));
+    }
+    for k in 0..g.log_pages(&assets).len() {
+        g.open(&assets, Menu::Log(k as u16));
+        let h = g.popups.front().unwrap().window(&assets, &[]).unwrap().laid.height;
+        assert!(h <= 420 - crate::text::INSET, "page {k}: {h}");
+        if k == 0 {
+            shot(&g, &assets, "log_long");
+        }
+        g.popups.clear();
+    }
     // orders: the uncle's production order copied, pasted into another branch (or the same one, cleared)
     let b = g.st.branch_at(h, 3).unwrap();
     let b2 = g.st.props_of(h, mad_sim::state::KIND_BRANCH).find(|&p| p != b).unwrap_or(b);

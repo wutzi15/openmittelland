@@ -77,8 +77,9 @@ impl State {
                 }
                 let p = sides[s];
                 if self.persons[p].human() {
-                    w[s] = ch.ask(&Ask::TrialWitnesses { person: p as u8 }) as i32;
-                    b[s] = ch.ask(&Ask::TrialBribe { person: p as u8 }) as i32;
+                    // two 4-digit spinners, 0..9999 each (rules-18 §6)
+                    w[s] = ch.ask(&Ask::TrialWitnesses { person: p as u8 }).min(9999) as i32;
+                    b[s] = ch.ask(&Ask::TrialBribe { person: p as u8 }).min(9999) as i32;
                     self.pay(p, w[s] + b[s]);
                 } else {
                     let mut x = if s == 0 { 1000 + 500 * self.ri(10) + self.ri(1000) - 100 * n0 } else { self.ri(1000) + 1000 * n0 };
@@ -109,7 +110,7 @@ impl State {
             }
         }
         let q = if self.persons[d].human() {
-            (ch.ask(&Ask::Plea) as i32).min(8)
+            ch.ask(&Ask::Plea).min(8) as i32
         } else if without {
             5 + self.ri(4)
         } else {

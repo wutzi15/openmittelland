@@ -11,17 +11,6 @@ const SWING: [u8; 7] = [0x83, 0x5F, 0x80, 0x81, 0x82, 0x83, 0x53];
 const HIT: [[u8; 2]; 6] = [[0x39, 0x3A], [0x31, 0x3B], [0x32, 0x3C], [0x3D, 0x3E], [0x3E, 0x3F], [0x40, 0x41]];
 
 impl State {
-    /// rules-02 §7.11 office salary of p for this year.
-    pub fn office_salary(&self, p: usize) -> i32 {
-        let pr = &self.persons[p];
-        if !pr.has_office() {
-            return 0;
-        }
-        let o = global_office(pr);
-        let l = if pr.loc() < 10 { 2 * self.cities[pr.loc() as usize].income_level() as i64 + 300 } else { 400 };
-        (crate::career::SALARY[o] as i64 * self.year as i64 * l / 300000) as i32
-    }
-
     /// 0x173D0 feast cost estimate.
     fn cost500(&mut self) -> i32 {
         ((70 + self.r(60)) * 500 * (self.year as u32 - 1570) / 3000 + 1) as i32
@@ -50,7 +39,7 @@ impl State {
         let (p, b, mus, size) = (r[1] as usize, r[2] as usize, r[4] as i32, r[5] as u32);
         let c = (mus + 1) * 1000 + self.cost500();
         self.pay(p, c);
-        let n = (self.office_salary(p) + self.standing(p, 1)) / 130;
+        let n = (self.office_income(p) + self.standing(p, 1)) / 130;
         let mut g = 0u32;
         for _ in 0..n.max(0) {
             g += self.r(size + 2) + 2;

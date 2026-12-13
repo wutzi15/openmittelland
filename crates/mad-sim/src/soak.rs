@@ -32,6 +32,8 @@ pub struct Bot {
     pub asks: u32,
     pub cap: u32,
     pub humans: u32,
+    /// Hostile mode: one answer in 16 is any u32 (outside every documented range), never the one that quits.
+    pub wild: bool,
 }
 
 impl Choices for Bot {
@@ -39,6 +41,13 @@ impl Choices for Bot {
         self.asks += 1;
         assert!(self.asks <= self.cap, "question cap {} hit at {q:?}", self.cap);
         let r = &mut self.rnd;
+        if self.wild && r.n(16) == 0 && !matches!(q, Ask::ContinueAfterMission { .. }) {
+            return match r.n(3) {
+                0 => u32::MAX - r.n(3),
+                1 => r.n(300),
+                _ => r.step() as u32,
+            };
+        }
         match q {
             Ask::Vote { candidates, .. } => r.n(candidates.len() as u32),
             Ask::Gift { .. } => r.n(4),
@@ -88,6 +97,11 @@ pub struct Setup {
     pub sustain: bool,
     /// Keep the humans alive too (life kept above 7); off in half of the sustained games so deaths and successions run.
     pub immortal: bool,
+    /// Hostile mode: every `hostile`-th command (on average) is `hostile_command` with raw bytes, and answers go
+    /// out of range now and then (`Bot::wild`); 0 = off.
+    pub hostile: u32,
+    /// House rules, each on or off per seed.
+    pub house: House,
 }
 
 impl Setup {
@@ -102,6 +116,15 @@ impl Setup {
             options: if r.n(3) == 0 { 0xFFFF } else { r.n(0x800) as u16 },
             sustain: !seed.is_multiple_of(8),
             immortal: seed % 2 == 1,
+            hostile: 0,
+            house: House {
+                debt_mercy: r.n(2) == 0,
+                max_workers: if r.n(2) == 0 { 255 } else { 40 },
+                auto_heir: r.n(2) == 0,
+                slippage: r.n(2) == 0,
+                rival_traders: r.n(2) == 0,
+                late_sinks: r.n(2) == 0,
+            },
         }
     }
 }
@@ -155,7 +178,8 @@ pub fn play(setup: &Setup, years: u16, cmds: u32, szenario: &[u8], progress: &mu
     };
     st.szenario = szenario.to_vec();
     st.options = setup.options;
-    let mut bot = Bot { rnd: Rnd(r.step() | 1), asks: 0, cap: 100_000, humans: setup.humans as u32 };
+    st.house = setup.house;
+    let mut bot = Bot { rnd: Rnd(r.step() | 1), asks: 0, cap: 100_000, humans: setup.humans as u32, wild: setup.hostile > 0 };
     let start = st.year;
     let mut stats = Stats { years: 0, commands: 0, over: false, end: String::new(), events: Default::default() };
     let mut last = String::from("run");
@@ -181,7 +205,7 @@ pub fn play(setup: &Setup, years: u16, cmds: u32, szenario: &[u8], progress: &mu
         }
         for _ in 0..n {
             let h = st.current as usize;
-            let cmd = random_command(&st, h, &mut r, !setup.sustain);
+            let cmd = if setup.hostile > 0 && r.n(setup.hostile) == 0 { hostile_command(&mut r) } else { random_command(&st, h, &mut r, !setup.sustain) };
             last = format!("{cmd:?}");
             progress(st.year, &last);
             bot.asks = 0;
@@ -220,6 +244,7 @@ pub fn play(setup: &Setup, years: u16, cmds: u32, szenario: &[u8], progress: &mu
             let mut back = State::from_game_dat(&d, r.n(1 << 30)).map_err(|e| fail(&st, &last, e))?;
             back.szenario = std::mem::take(&mut st.szenario);
             back.options = st.options;
+            back.house = st.house;
             st = back;
             check(&st).map_err(|e| fail(&st, &last, e))?;
         }
@@ -367,6 +392,89 @@ pub fn random_command(st: &State, h: usize, r: &mut Rnd, wild: bool) -> Command 
         56 => Command::WithdrawLot { prop: any_branch },
         57 => Command::CancelSpies { target: person },
         58 => Command::NameChild { slot: r.n(32) as u8, name: "Kind".into() },
+        59 if r.n(2) == 0 => Command::Endow { city: st.props.get(any_branch as usize).map_or(0, |p| p.loc()) },
+        _ => Command::KontorView,
+    }
+}
+
+/// A Kontor command with raw field values: any byte, index, amount or string a broken or hostile client could send.
+/// `apply` must refuse or bound it without panicking or breaking an invariant.
+pub fn hostile_command(r: &mut Rnd) -> Command {
+    let b = |r: &mut Rnd| if r.n(4) == 0 { r.n(256) as u8 } else { r.n(24) as u8 };
+    let w = |r: &mut Rnd| match r.n(4) {
+        0 => r.step() as u32 as u16,
+        1 => u16::MAX,
+        _ => r.n(1000) as u16,
+    };
+    let d = |r: &mut Rnd| match r.n(5) {
+        0 => i32::MIN,
+        1 => i32::MAX,
+        2 => r.step() as u32 as i32,
+        _ => r.n(20_000) as i32 - 10_000,
+    };
+    let o = |r: &mut Rnd| std::array::from_fn(|_| if r.n(3) == 0 { r.n(256) as u8 } else { r.n(8) as u8 });
+    match r.n(70) {
+        0 => Command::SetOrder { branch: b(r), slot: b(r), order: o(r) },
+        1 => Command::ConfirmOrder { branch: b(r), slot: b(r), on: r.n(2) == 0 },
+        2 => Command::BuyStorage { branch: b(r), k: b(r) },
+        3 => Command::SellStorage { branch: b(r), m2: w(r), stone: r.n(2) == 0 },
+        4 => Command::BuildTransporters { branch: b(r), t: b(r), n: b(r) },
+        5 => Command::SellTransporters { branch: b(r), t: b(r), n: b(r) },
+        6 => Command::RepairTransporters { branch: b(r), t: b(r), n: b(r) },
+        7 => Command::SetPay { which: b(r), pct: b(r) },
+        8 => Command::Apply { loc: b(r), idx: b(r), on: r.n(2) == 0 },
+        9 => Command::Bribe { target: b(r), amount: d(r) },
+        10 => Command::Spies { target: b(r), price: d(r) as u32 },
+        11 => Command::CancelSpies { target: b(r) },
+        12 => Command::Saboteur { target: b(r), price: d(r) as u32 },
+        13 => Command::CancelSaboteur { target: b(r) },
+        14 => Command::Blackmail { target: b(r) },
+        15 => Command::Denounce { victim: b(r), listener: b(r) },
+        16 => Command::NameChild { slot: b(r), name: (0..r.n(40)).map(|_| (32 + r.n(200) as u8) as char).collect() },
+        17 => Command::Recruit { prop: b(r), money: w(r) },
+        18 => Command::Manoeuvre { prop: b(r) },
+        19 => Command::Music { song: b(r), mode: b(r), coin: r.n(2) == 0 },
+        20 => Command::TollRate { prop: b(r), rate: b(r) },
+        21 => Command::Dismiss { prop: b(r), slot: b(r), amount: b(r) },
+        22 => Command::Fortify { prop: b(r), which: b(r), amount: b(r) },
+        23 => Command::FileTrial { target: b(r) },
+        24 => Command::PlanFeast { branch: b(r), size: b(r), musicians: b(r), years: b(r) },
+        25 => Command::Insult { target: b(r) },
+        26 => Command::AuctionTransporters { branch: b(r), t: b(r), n: b(r) },
+        27 => Command::AuctionProperty { prop: b(r) },
+        28 => Command::WithdrawLot { prop: b(r) },
+        29 => Command::CastleOffers { prop: b(r) },
+        30 => Command::SellCastle { prop: b(r), buyer: b(r) },
+        31 => Command::Interest { prop: b(r), on: r.n(2) == 0 },
+        32 => Command::Privilege { holder: b(r), code: b(r), a: d(r), b: d(r) },
+        33 => Command::PrivilegeView { holder: b(r), code: b(r) },
+        34 => Command::EditLaw { book: b(r), i: b(r), delta: d(r) },
+        35 => Command::Testament { d: b(r) as i8 },
+        36 => Command::HireDirector { branch: b(r) },
+        37 => Command::FireDirector { branch: b(r) },
+        38 => Command::SetBudget { branch: b(r), budget: d(r) as u32 },
+        39 => Command::BuyBranch { city: b(r) },
+        40 => Command::SellBranch { branch: b(r) },
+        41 => Command::SellStock { branch: b(r), good: b(r), qty: w(r) },
+        42 => Command::BuyResidence { branch: b(r), k: b(r) },
+        43 => Command::BuildResidence { branch: b(r), level: b(r) },
+        44 => Command::SellResidence { branch: b(r) },
+        45 => Command::ExtendResidence { branch: b(r), bits: b(r) },
+        46 => Command::RenovateResidence { branch: b(r) },
+        47 => Command::RepayLoan { loan: w(r) },
+        48 => Command::JoinChurch { religion: b(r) },
+        49 => Command::TakeMistress,
+        50 => Command::Matchmaker,
+        51 => Command::Convert,
+        52 => Command::LeaveChurch,
+        53 => Command::Indulgence,
+        54 => Command::AskLender,
+        55 => Command::OfficeTree,
+        56 => Command::ApplyView,
+        57 => Command::ViewScores,
+        58 => Command::ManoeuvreView,
+        59 => Command::IndulgenceView,
+        60 => Command::Endow { city: b(r) },
         _ => Command::KontorView,
     }
 }
@@ -572,6 +680,15 @@ mod tests {
         for seed in 1..=seeds {
             let setup = Setup::from_seed(seed);
             play_game(&setup, years, 6, &szenario, &mut |_, _| {}).unwrap_or_else(|f| panic!("{f:?}"));
+        }
+    }
+
+    /// Hostile mode: raw command bytes and out-of-range answers for a few years without a panic or a broken invariant.
+    #[test]
+    fn soak_hostile_short() {
+        for seed in 1..=3 {
+            let setup = Setup { hostile: 2, ..Setup::from_seed(seed) };
+            play_game(&setup, 4, 12, &[], &mut |_, _| {}).unwrap_or_else(|f| panic!("{f:?}"));
         }
     }
 

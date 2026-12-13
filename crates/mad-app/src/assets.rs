@@ -33,14 +33,15 @@ pub struct Assets {
 const COPY_OF_8BIT: [u16; 2] = [0x196, 0xF1];
 
 impl Assets {
-    pub fn load(root: PathBuf, config: Option<PathBuf>, saves: Option<PathBuf>) -> Result<Self, Error> {
+    /// `user_saves`: `--save-dir`, else [`crate::setup::user_dir`]; prefs.txt and CONFIG.DAT are read from there.
+    pub fn load(root: PathBuf, config: Option<PathBuf>, saves: Option<PathBuf>, user_saves: Option<PathBuf>) -> Result<Self, Error> {
         let read = |rel: &str| std::fs::read(root.join(rel)).map_err(|e| format!("{}: {e}", root.join(rel).display()));
         let exe = read("MITTELL.EXE")?;
         // The shipped layout keeps saves in `install/MITTELL/CONFI2`, next to `disk/MITTELL`.
         let saves = saves.unwrap_or_else(|| {
             [root.join("CONFI2"), root.join("../../install/MITTELL/CONFI2")].into_iter().find(|p| p.is_dir()).unwrap_or_else(|| root.join("CONFI2"))
         });
-        let user_saves = crate::setup::user_dir();
+        let user_saves = user_saves.unwrap_or_else(crate::setup::user_dir);
         let config = [config, Some(user_saves.join("CONFIG.DAT")), Some(saves.join("CONFIG.DAT")), Some(root.join("CONFIG/CONFIG.DAT"))]
             .into_iter()
             .flatten()
@@ -235,8 +236,7 @@ impl Assets {
         std::fs::create_dir_all(&self.user_saves)?;
         let dir = self.user_saves.canonicalize()?;
         let install = self.root.canonicalize()?;
-        // the install tree two levels up, but never the filesystem root (data mounted at /disk/MITTELL)
-        let tree = install.ancestors().nth(2).filter(|t| t.parent().is_some()).unwrap_or(&install);
+        let tree = guarded_tree(&install);
         // the original's save folder only counts when it exists (an empty path would match every directory)
         let saves = self.saves.canonicalize().ok();
         if dir.starts_with(tree) || saves.is_some_and(|s| dir.starts_with(s)) {
@@ -250,6 +250,15 @@ impl Assets {
     pub fn read(&self, rel: &str) -> std::io::Result<Vec<u8>> {
         std::fs::read(self.root.join(rel))
     }
+}
+
+/// The part of the original data tree no save may go into: for the shipped layouts (`disk/MITTELL`,
+/// `install/MITTELL`) the tree two levels up, never the filesystem root (data mounted at /disk/MITTELL); any other
+/// install (`~/Games/MITTELL`) only its own folder, so a home-folder save dir stays allowed.
+fn guarded_tree(install: &std::path::Path) -> &std::path::Path {
+    let parent = install.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("");
+    let shipped = install.file_name().is_some_and(|n| n.eq_ignore_ascii_case("MITTELL")) && ["disk", "install"].iter().any(|d| d.eq_ignore_ascii_case(parent));
+    if shipped { install.ancestors().nth(2).filter(|t| t.parent().is_some()).unwrap_or(install) } else { install }
 }
 
 /// The years with a history save in `dir`, newest first.
@@ -293,7 +302,7 @@ mod tests {
     #[test]
     fn real_exe_text() {
         let Ok(root) = std::env::var("MAD_DATA") else { return };
-        let a = super::Assets::load(root.into(), None, None).unwrap();
+        let a = super::Assets::load(root.into(), None, None, None).unwrap();
         assert_eq!(a.text(0xBD434), b"Ein neues Spiel beginnen");
         assert_eq!(a.text(0xBDBB8), b"Ja");
         assert_eq!(a.icon(0x31)[0].width, 640);
@@ -302,11 +311,22 @@ mod tests {
         assert_eq!(a.name_table((0xB6A80, 10))[9], "Fürstin");
     }
 
+    /// The guard covers the shipped layouts' whole tree, but only the install folder itself elsewhere.
+    #[test]
+    fn guard_tree() {
+        use std::path::Path;
+        assert_eq!(super::guarded_tree(Path::new("/x/game/disk/MITTELL")), Path::new("/x/game"));
+        assert_eq!(super::guarded_tree(Path::new("/x/game/install/MITTELL")), Path::new("/x/game"));
+        assert_eq!(super::guarded_tree(Path::new("/home/u/Games/MITTELL")), Path::new("/home/u/Games/MITTELL"));
+        assert_eq!(super::guarded_tree(Path::new("/home/u/MITTELL")), Path::new("/home/u/MITTELL"));
+        assert_eq!(super::guarded_tree(Path::new("/disk/MITTELL")), Path::new("/disk/MITTELL"));
+    }
+
     /// Saves never land in the original data tree.
     #[test]
     fn write_save_guard() {
         let Ok(root) = std::env::var("MAD_DATA") else { return };
-        let mut a = super::Assets::load(root.clone().into(), None, None).unwrap();
+        let mut a = super::Assets::load(root.clone().into(), None, None, None).unwrap();
         // the original's save folder is refused, wherever it lives
         let orig = std::env::temp_dir().join(format!("mad-app-orig-{}", std::process::id()));
         std::fs::create_dir_all(&orig).unwrap();

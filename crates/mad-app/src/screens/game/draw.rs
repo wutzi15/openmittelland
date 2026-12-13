@@ -4,7 +4,7 @@ use super::*;
 
 impl Game {
     pub(super) fn banner_text(&self, title: &[u8]) -> Vec<u8> {
-        let Some(h) = self.me() else { return vec![] };
+        let Some(h) = self.banner_person() else { return vec![] };
         let mut src = [b"$t$|$H$3<$R".as_slice(), title, b", A.D. ", &t(&self.shown_year().to_string()), b"$|$C$("].concat();
         src.extend(t(&format!("{}, {}", self.person_name(h as u8), self.rank(h))));
         src.extend(b"$)$g$d");
@@ -12,8 +12,8 @@ impl Game {
     }
 
     /// Gold display text (§9.1), highlighted when cash is negative.
-    fn gold_text(&self) -> Vec<u8> {
-        let Some(h) = self.me() else { return vec![] };
+    pub(super) fn gold_text(&self) -> Vec<u8> {
+        let Some(h) = self.banner_person() else { return vec![] };
         // the bill page shows the cash right after paying; later pages the cash after the turn end
         let cash = match self.popups.front() {
             Some(Popup::Bill(_, c)) => *c,

@@ -25,6 +25,7 @@ pub mod kontor;
 pub mod laws;
 pub mod missions;
 pub mod privileges;
+pub mod rivals;
 pub mod rng;
 pub mod save;
 pub mod siege;
@@ -250,6 +251,8 @@ pub enum Event {
     /// One judged discipline of the newspaper contest; `first`/`last` mark the opening and closing text.
     Contest { discipline: u8, good: u8, fee: i32, winners: Vec<u8>, city: u8, judge: u8, first: bool, last: bool },
     BranchBought { prop: u8, price: i32 },
+    /// House rule `late_sinks`: the current human paid `cost` for a public building in `city`.
+    Endowed { city: u8, cost: i32 },
     BranchSold { prop: u8, price: i32 },
     /// `kind`: 0 build, 1 extend, 2 renovate (rules-23 §7.2).
     ResidenceOrdered { branch: u8, cost: i32, kind: u8, word: u16, years: u8 },

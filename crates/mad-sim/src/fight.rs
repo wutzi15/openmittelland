@@ -971,4 +971,19 @@ mod tests {
         };
         assert_eq!(run(vec![1, 0, 2, 1]), run(vec![1, 0, 2, 1]));
     }
+
+    /// rules-72 §8: a conquest leaves the order book as it was (confirmed slots included); the new owner inherits it.
+    #[test]
+    fn rules72_s8_conquest_keeps_orders() {
+        let mut st = State::new_game(1, 3, &[crate::world::HumanSetup::test(1)]).unwrap();
+        let h = st.current as usize;
+        let forts: Vec<usize> = (0..PROPS).filter(|&p| matches!(st.props[p].kind(), KIND_CASTLE | KIND_CAMP)).take(2).collect();
+        let (p, home) = (forts[0], forts[1]);
+        let order = [0x12, 0, 3, 2, 0, 0, 0, crate::economy::ST_CONFIRMED];
+        st.props[p].set_order(1, order);
+        let rec = st.heap.alloc(51, h as u8, home as u8, 1).unwrap();
+        st.heap.recs[rec][5] = 4;
+        st.take_castle(p, h, home, rec);
+        assert_eq!((st.props[p].owner() as usize, st.props[p].order(1)), (h, order));
+    }
 }

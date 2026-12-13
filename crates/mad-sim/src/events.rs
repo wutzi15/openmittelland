@@ -1,5 +1,5 @@
 //! Events (docs/re/rules-06-events.md §2-§4): city disasters, divine events, world fate, the
-//! 100 fate events. Sub-plots (§5) and contests (§6) are not implemented.
+//! 100 fate events. Sub-plots (§5) and contests (§6) live in `subplots.rs`.
 
 use crate::economy::*;
 use crate::heap::{self, ANY};
@@ -14,6 +14,13 @@ const PERISHABLE: [usize; 9] = [0, 1, 3, 4, 5, 8, 10, 11, 13];
 const RB: [i64; 10] = [500, 1200, 2500, 4000, 6000, 8000, 11000, 15000, 19000, 25000];
 
 impl State {
+    /// A life gain (rules-72 §2): byte add (a wrapped life 252..255 can pass 255 and land on 0..4), then above 100
+    /// unsigned → 100.
+    pub fn life_gain(&mut self, p: usize, x: u8) {
+        let l = self.persons[p].life().wrapping_add(x);
+        self.persons[p].set_life(if l > 100 { 100 } else { l });
+    }
+
     pub fn skill_up(&mut self, p: usize, g: usize, x: u32) {
         let v = (self.persons[p].skill(g) as u32 + x).min(150);
         self.persons[p].set_skill(g, v as u8);
@@ -583,8 +590,8 @@ impl State {
                 if ok {
                     let s = self.standing(h, 35);
                     self.pay(h, s);
-                    let l = (self.persons[h].life() as u32 + 1 + self.r(3)).min(100);
-                    self.persons[h].set_life(l as u8);
+                    let x = 1 + self.r(3) as u8;
+                    self.life_gain(h, x);
                 }
                 ok
             }
@@ -625,8 +632,8 @@ impl State {
             }
             29 => match self.pick_property(KIND_BRANCH, h) {
                 Some(b) if self.props[b].has_residence() => {
-                    let l = (self.persons[h].life() as u32 + 1 + self.r(4)).min(100);
-                    self.persons[h].set_life(l as u8);
+                    let x = 1 + self.r(4) as u8;
+                    self.life_gain(h, x);
                     true
                 }
                 _ => false,
@@ -1072,8 +1079,8 @@ impl State {
                         }
                         _ => {
                             self.last_aux = [self.r(9) as u8, 0];
-                            let l = (self.persons[h].life() as u32 + 1 + self.r(5)).min(100);
-                            self.persons[h].set_life(l as u8);
+                            let x = 1 + self.r(5) as u8;
+                            self.life_gain(h, x);
                         }
                     }
                     true
@@ -1188,5 +1195,16 @@ mod tests {
             st.fate(h, &mut ev);
         }
         assert!(ev.len() > 100);
+    }
+
+    /// rules-72 §2: gains add on the byte; a wrapped life is rescued to 100 unless the add passes 255.
+    #[test]
+    fn rules72_s2_life_gain_byte() {
+        let mut st = State::new_game(1, 3, &[crate::world::HumanSetup::test(1)]).unwrap();
+        for (l, x, want) in [(252, 3, 100), (253, 4, 1), (255, 2, 1), (252, 5, 1), (98, 5, 100), (40, 3, 43)] {
+            st.persons[5].set_life(l);
+            st.life_gain(5, x);
+            assert_eq!(st.persons[5].life(), want, "{l} + {x}");
+        }
     }
 }

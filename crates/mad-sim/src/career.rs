@@ -122,11 +122,13 @@ pub struct Forecast {
 // ---- favour primitives (§1) ----
 
 impl State {
-    /// `favour_decrease(a, b, x)`: favour(b→a) -= x (doubled across religions), floor 0.
+    /// `favour_decrease(a, b, x)` (rules-72 §1): favour(b→a) -= the low byte of x, doubled across religions with the
+    /// byte's carry lost, floor 0. A favour never rises here.
     pub fn favour_decrease(&mut self, a: usize, b: usize, x: i32) {
-        let x = if self.persons[a].religion() != self.persons[b].religion() { x * 2 } else { x };
-        let f = (self.persons[b].favour(a) as i32 - x).max(0);
-        self.persons[b].set_favour(a, f.min(255) as u8);
+        let x = x as u8;
+        let x = if self.persons[a].religion() != self.persons[b].religion() { x.wrapping_shl(1) } else { x };
+        let f = self.persons[b].favour(a).saturating_sub(x);
+        self.persons[b].set_favour(a, f);
     }
     /// `favour_increase(a, b, x)`: favour(b→a) += x (halved across religions), cap 100; values
     /// above 100 (blackmail marker) are left alone.
@@ -424,7 +426,8 @@ impl State {
                 let mut by = vec![];
                 for &a in &apps {
                     let f = self.persons[a].favour(p) as i32;
-                    self.favour_decrease(p, a, f - f * r / 100 + 1);
+                    // 32-bit IMUL / IDIV; only the low byte reaches favour_decrease (rules-72 §1)
+                    self.favour_decrease(p, a, f.wrapping_sub(f.wrapping_mul(r) / 100).wrapping_add(1));
                     if !self.persons[a].human() && self.persons[a].favour(p) < 30 {
                         low += 1;
                         by.push(a as u8);
@@ -1030,5 +1033,21 @@ mod tests {
         assert!(!want.is_empty(), "a new player can be promoted somewhere");
         let ev = st.year_end(&mut Auto);
         assert!(ev.iter().any(|e| matches!(e, Event::NextElections(l) if *l == want)));
+    }
+
+    /// rules-72 §1: the amount is a byte (mod 256), doubled with byte wrap across religions, subtracted with a floor
+    /// at 0: a negative amount from the dismissal check (denounced officer grown richer) zeroes the favour.
+    #[test]
+    fn rules72_s1_favour_decrease_byte() {
+        let mut st = State::new_game(1, 3, &[crate::world::HumanSetup::test(1)]).unwrap();
+        let (a, b) = (5, 6);
+        let same = st.persons[a].religion();
+        let cases = [(50, -24, true, 0), (50, 1, true, 49), (50, 0, true, 50), (100, 301, true, 55), (100, 200, false, 0), (200, 200, false, 56), (90, 300, false, 2)];
+        for (f, x, same_rel, want) in cases {
+            st.persons[b].set_religion(if same_rel { same } else { 1 - same.min(1) });
+            st.persons[b].set_favour(a, f);
+            st.favour_decrease(a, b, x);
+            assert_eq!(st.persons[b].favour(a), want, "favour {f} minus {x} (same religion {same_rel})");
+        }
     }
 }

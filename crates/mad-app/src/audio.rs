@@ -14,6 +14,8 @@ pub struct Audio {
     out: Option<MixerDeviceSink>,
     music: Option<Player>,
     song: Option<u8>,
+    /// the last song without a track file: not searched for again on every tick
+    missing: Option<u8>,
     /// master levels of the Musik screen, CONFIG 0x195 / 0x194 over 127 (rules-44 §1.2: the SB mixer's FM and voice)
     music_vol: f32,
     fx_vol: f32,
@@ -22,7 +24,7 @@ pub struct Audio {
 impl Audio {
     pub fn new(enabled: bool) -> Self {
         let out = enabled.then(DeviceSinkBuilder::open_default_sink).and_then(|r| r.map_err(|e| eprintln!("audio: {e}")).ok());
-        Self { out, music: None, song: None, music_vol: 1.0, fx_vol: 1.0 }
+        Self { out, music: None, song: None, missing: None, music_vol: 1.0, fx_vol: 1.0 }
     }
 
     /// Music and digital (samples and speech) master levels, 0..127 as stored in CONFIG.DAT.
@@ -38,7 +40,7 @@ impl Audio {
     /// not supported. Random groups (0x19..0x1E) are resolved by the caller. Does nothing if that song
     /// is already playing (the original's mode 1).
     pub fn play_song(&mut self, dir: Option<&Path>, n: u8) {
-        if self.song == Some(n) {
+        if self.song == Some(n) || self.missing == Some(n) {
             return;
         }
         let Some(&track) = OGG_OF_SONG.get(n as usize).filter(|&&t| t != 0) else { return };
@@ -46,9 +48,12 @@ impl Audio {
         let file = dir.and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|e| e.path()).find(|p| {
             p.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.starts_with(&prefix) && f.ends_with(".ogg"))
         });
-        if let Some(f) = file {
-            self.play_music(&f);
-            self.song = Some(n);
+        match file {
+            Some(f) => {
+                self.play_music(&f);
+                self.song = Some(n);
+            }
+            None => self.missing = Some(n),
         }
     }
 
@@ -95,7 +100,7 @@ mod tests {
     #[test]
     fn real_cue_samples_exist() {
         let Ok(root) = std::env::var("MAD_DATA") else { return };
-        let assets = crate::assets::Assets::load(root.into(), None, None).unwrap();
+        let assets = crate::assets::Assets::load(root.into(), None, None, None).unwrap();
         for n in [0x42u8, 0x4C, 0x49, 0x4A, 0x4B, 0x4E, 0x84, 0x45] {
             assert!(assets.sample_wav(n).is_some(), "SMPL_{n:02X}0.DAT");
         }
@@ -104,6 +109,14 @@ mod tests {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen.len(), 24, "each track is used by exactly one song");
+    }
+
+    /// A song without its track file is remembered, not searched for on every tick.
+    #[test]
+    fn missing_song_remembered() {
+        let mut a = Audio::new(false);
+        a.play_song(None, 3);
+        assert_eq!((a.song, a.missing), (None, Some(3)));
     }
 
     #[test]

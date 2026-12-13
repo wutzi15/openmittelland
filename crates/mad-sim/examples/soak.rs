@@ -1,7 +1,8 @@
-//! usage: soak [first_seed] [seeds] [years] [cmds_per_turn] [threads]
+//! usage: soak [first_seed] [seeds] [years] [cmds_per_turn] [threads] [hostile]
 //! Plays `seeds` random games (`mad_sim::soak`) for `years` each, with invariant checks after every command.
 //! Reports every panic, invariant violation and stall (no progress for 120 s) with seed, year and last command.
-//! `MAD_DATA` points at the install (SZENARIO.DAT makes battles run).
+//! `hostile` N > 0: about every N-th command carries raw bytes and amounts (`soak::hostile_command`) and answers
+//! now and then leave their ranges. `MAD_DATA` points at the install (SZENARIO.DAT makes battles run).
 use mad_sim::soak::{Setup, play_game};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,6 +12,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let arg = |i: usize, d: u64| a.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
     let (first, seeds, years, cmds, threads) = (arg(1, 1) as u32, arg(2, 100) as u32, arg(3, 120) as u16, arg(4, 8) as u32, arg(5, 8) as usize);
+    let hostile = arg(6, 0) as u32;
     let szenario = std::env::var("MAD_DATA").ok().and_then(|p| std::fs::read(std::path::Path::new(&p).join("SZENARIO.DAT")).ok()).unwrap_or_default();
     if szenario.is_empty() {
         eprintln!("warning: no SZENARIO.DAT (set MAD_DATA); battles are not simulated");
@@ -30,8 +32,8 @@ fn main() {
                 if seed >= first + seeds {
                     break;
                 }
-                let setup = Setup::from_seed(seed);
-                let desc = format!("seed {seed} humans {} difficulty {} missions {} options {:#x}", setup.humans, setup.difficulty, setup.missions, setup.options);
+                let setup = Setup { hostile, ..Setup::from_seed(seed) };
+                let desc = format!("seed {seed} humans {} difficulty {} missions {} options {:#x} house {:?}", setup.humans, setup.difficulty, setup.missions, setup.options, setup.house);
                 let last = Arc::new(Mutex::new((1600u16, String::new())));
                 let last2 = last.clone();
                 let beat = &beats[w];

@@ -12,7 +12,7 @@ mod scenes;
 
 pub(crate) fn test_assets() -> Option<Assets> {
     let root = std::env::var("MAD_DATA").ok()?;
-    let mut a = Assets::load(root.into(), None, None).unwrap();
+    let mut a = Assets::load(root.into(), None, None, None).unwrap();
     a.user_saves = std::env::temp_dir().join(format!("mad-app-game-{}-{:?}", std::process::id(), std::thread::current().id()));
     // the defaults, not the user's prefs.txt
     a.prefs = std::cell::RefCell::new(crate::prefs::Prefs::default());

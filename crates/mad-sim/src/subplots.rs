@@ -227,7 +227,7 @@ impl State {
                 } else if !law {
                     invite(self, i, ev);
                 } else {
-                    let b = ask(ch, t, 1) as i32;
+                    let b = ask(ch, t, 1).min(99_999) as i32; // spinner 0..99999 (rules-13 §2.6)
                     if ask(ch, t, 2) == 1 {
                         note(ev, 38, 8, 0, 0, 0);
                         self.heap.recs[i][5] = 0; // threat
@@ -658,18 +658,15 @@ impl State {
                             return del(self);
                         }
                         note(ev, 38, 5, 0, 0, 0);
-                        let mut moved = 0;
                         for k in 0..n as usize {
                             let ty = k % 4;
                             if self.props[camp].troops(ty) > 0 {
                                 let v = self.props[camp].troops(ty) - 1;
                                 self.props[camp].set_troops(ty, v);
                                 self.heap.recs[i][7 + ty] += 1;
-                                moved += 1;
                             }
                         }
                         // +6 stores the requested r; +7..+10 are write-only (rules-40 §19)
-                        let _ = moved;
                         self.heap.recs[i][6] = n as u8;
                     }
                     (0, _) => {
@@ -730,7 +727,8 @@ impl State {
                         return del(self);
                     }
                     let a = self.fy(1500);
-                    let o = if ask_args(ch, t, 12, a, g as i32) == 0 { a } else { ask(ch, t, 13) as i32 };
+                    // counter-offer spinner 0..9999 (rules-13 §2.8), stored as a u16
+                    let o = if ask_args(ch, t, 12, a, g as i32) == 0 { a } else { ask(ch, t, 13).min(9999) as i32 };
                     heap::w16(&mut self.heap.recs[i], 9, o as u16);
                     // 0xA6AA9 accepted (3), 0xA6A23 refused (4, the title)
                     if (a as i64) * (self.r(100) as i64) >= 100 * o as i64 {
@@ -927,7 +925,7 @@ impl State {
                     ev.push(Event::PlotNote { kind: 49, id: 0, a: 1 + d2, b: 4 + d1, c: x });
                 } else if let Some(x) = self.pick_cp(Some(0), Some(false)) {
                     let f = (self.persons[x].favour(h) as i32 / 21).min(4);
-                    let b = (ask_args(ch, t, 10, x as i32, f) as i32).clamp(0, 9999);
+                    let b = ask_args(ch, t, 10, x as i32, f).min(9999) as i32;
                     let ok = 2000 * f + b >= 10000;
                     ev.push(Event::PlotNote { kind: 49, id: if ok { 3 } else { 2 }, a: x as i32, b, c: 0 });
                     if ok {
@@ -964,7 +962,8 @@ impl State {
             return self.heap.delete(i);
         }
         let tavern = self.heap.recs[i][5] as i32;
-        let s = ask_args(ch, 43, 10, tavern, x as i32 | (c as i32) << 8) as i32;
+        // stake spinner 0..9999 (rules-13 §2.11)
+        let s = ask_args(ch, 43, 10, tavern, x as i32 | (c as i32) << 8).min(9999) as i32;
         if s == 0 {
             note(ev, 43, 1, x as i32, 0, 0);
             return self.heap.delete(i);
@@ -1038,14 +1037,15 @@ impl State {
                         let take = cnt * n / s;
                         rem += (cnt * n % s) as i64;
                         self.props[p].set_troops(t, (cnt - take) as u8);
-                        self.heap.recs[i][8 + t] += take as u8;
+                        // two castles of 150 men in one slot pass the byte: saturate
+                        self.heap.recs[i][8 + t] = self.heap.recs[i][8 + t].saturating_add(take.min(255) as u8);
                     }
                     while rem > 0 {
                         let t0 = self.r(4) as usize;
                         let Some(t) = (0..4).map(|q| (t0 + q) % 4).find(|&t| self.props[p].troops(t) > 0) else { break };
                         let v = self.props[p].troops(t) - 1;
                         self.props[p].set_troops(t, v);
-                        self.heap.recs[i][8 + t] += 1;
+                        self.heap.recs[i][8 + t] = self.heap.recs[i][8 + t].saturating_add(1);
                         rem -= s as i64;
                     }
                 }
@@ -1223,5 +1223,31 @@ mod tests {
         st.subplot_tick(i, &mut crate::Auto, &mut ev);
         assert_eq!(st.persons[h].cash(), cash - 5000);
         assert!(!st.heap.live(i));
+    }
+
+    /// Peasant revolt with two castles of 150 men in one slot: the record's troop byte saturates instead of overflowing.
+    #[test]
+    fn revolt_troops_saturate() {
+        struct Max;
+        impl Choices for Max {
+            fn ask(&mut self, q: &Ask) -> u32 {
+                if matches!(q, Ask::Plot { kind: 46, step: 10, .. }) { u32::MAX } else { 0 }
+            }
+        }
+        let mut st = State::new_game(5, 3, &[HumanSetup::test(6)]).unwrap();
+        let h = st.current as usize;
+        for c in (0..PROPS).filter(|&p| st.props[p].kind() == KIND_CASTLE).take(2).collect::<Vec<_>>() {
+            st.props[c].set_owner(h as u8);
+            st.props[c].set_b4(150);
+            for k in 0..4 {
+                st.props[c].set_troops(k, if k == 0 { 150 } else { 0 });
+            }
+        }
+        let x = st.computers().next().unwrap();
+        let i = st.heap.alloc(46, h as u8, NONE, 3).unwrap();
+        st.heap.recs[i][4] = x as u8;
+        st.subplot_tick(i, &mut Max, &mut vec![]);
+        assert!(st.heap.live(i));
+        assert_eq!(st.heap.recs[i][8], 255);
     }
 }

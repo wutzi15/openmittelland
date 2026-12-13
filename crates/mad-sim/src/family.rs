@@ -102,6 +102,22 @@ impl State {
             self.names[slot] = [0; 24];
             self.heap.delete(ri);
             ev.push(Event::ChildDied { parent: p as u8, age: 46 - v, name, female });
+            self.auto_heir(p);
+        }
+    }
+
+    /// House rule `auto_heir`: when no living child of `h` is the main heir, the eldest (lowest counter, the first
+    /// born of twins) becomes it. Draws nothing.
+    pub fn auto_heir(&mut self, h: usize) {
+        if !self.house.auto_heir {
+            return;
+        }
+        let kids: Vec<usize> = self.heap.all(31, h as u8, ANY).into_iter().filter(|&i| self.heap.recs[i][3] < 45).collect();
+        if kids.iter().any(|&i| self.heap.recs[i][4] & 0x80 != 0) {
+            return;
+        }
+        if let Some(&i) = kids.iter().min_by_key(|&&i| self.heap.recs[i][3]) {
+            self.heap.recs[i][4] |= 0x80;
         }
     }
 
@@ -343,14 +359,14 @@ impl State {
 
     /// §6 life decrement and §7 death/inheritance at the end of a human's turn. Returns true when
     /// the player left the game.
-    pub fn life_and_death(&mut self, h: usize, ch: &mut dyn Choices, ev: &mut Vec<Event>) -> bool {
-        let _ = ch;
+    pub fn life_and_death(&mut self, h: usize, ev: &mut Vec<Event>) -> bool {
         let d = if self.year < 1620 { 1 } else { self.r(3) as u8 };
         let life = self.persons[h].life().wrapping_sub(d);
         self.persons[h].set_life(life);
         if life as i8 > 0 {
             return false;
         }
+        self.auto_heir(h);
         // epitaph: up to 16 tries of rand(8) for a set deed bit (rules-15 §7.4); 8 = none found
         let deeds = self.persons[h].deeds();
         let mut epitaph = 8u8;
@@ -449,7 +465,7 @@ mod tests {
         st.appoint(h, 3, 6);
         assert_eq!(st.holder(3, 6), Some(h));
         let mut ev = vec![];
-        assert!(!st.life_and_death(h, &mut crate::Auto, &mut ev));
+        assert!(!st.life_and_death(h, &mut ev));
         assert_eq!(st.holder(3, 6), Some(h), "the heir keeps the office (§7 step 8)");
         assert_eq!(st.persons[h].life(), 30);
         assert_eq!(st.persons[h].gender(), 1);
@@ -457,8 +473,43 @@ mod tests {
         assert!(!st.heap.has(31, h as u8));
         st.heap.compact();
         st.persons[h].set_life(1);
-        assert!(st.life_and_death(h, &mut crate::Auto, &mut ev));
+        assert!(st.life_and_death(h, &mut ev));
         assert!(!st.persons[h].used());
+    }
+
+    /// House rule `auto_heir`: the heir's death passes the flag to the eldest living child, and a head who dies
+    /// without a main heir is followed by the eldest; off, the same deaths end the house.
+    #[test]
+    fn house_auto_heir() {
+        let run = |on: bool| {
+            let mut st = State::new_game(4, 3, &[HumanSetup::test(1)]).unwrap();
+            st.house.auto_heir = on;
+            let h = st.current as usize;
+            // heir aged 44 (dies at counter 0), a daughter aged 16, a son aged 26, one unborn
+            let mut kids = vec![];
+            for (c, flags, name) in [(1u8, 0x80u8, 5u8), (30, 1, 6), (20, 0, 7), (47, 0, 0)] {
+                let i = st.heap.alloc(31, h as u8, NONE, c).unwrap();
+                st.heap.recs[i][4] = flags;
+                st.heap.recs[i][5] = name;
+                st.set_name_str(name as usize, "Kind");
+                kids.push(i);
+            }
+            st.persons[h].set_life(20);
+            st.heap.recs[kids[0]][3] = 0;
+            let rng = st.rng;
+            st.child_tick(kids[0], &mut vec![]);
+            assert_eq!(st.rng, rng, "no draw");
+            let flagged: Vec<bool> = kids[1..].iter().map(|&i| st.heap.recs[i][4] & 0x80 != 0).collect();
+            // the head dies; the will was changed to "no heir" before
+            for &i in &kids[1..] {
+                st.heap.recs[i][4] &= 0x7F;
+            }
+            st.persons[h].set_life(1);
+            let out = st.life_and_death(h, &mut vec![]);
+            (flagged, out, st.persons[h].used().then(|| (st.persons[h].name(), st.persons[h].life())))
+        };
+        assert_eq!(run(true), (vec![false, true, false], false, Some((7, 20))));
+        assert_eq!(run(false), (vec![false, false, false], true, None));
     }
 
     /// rules-05 §7.3 purge mode 2 keeps loans (type 56) and drops spy contracts on the person.

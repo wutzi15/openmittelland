@@ -167,6 +167,12 @@ struct App {
     acc: Duration,
     /// Alt held (for Alt+Enter).
     alt: bool,
+    /// The pointer is over the picture (not the letterbox bars): clicks count only then.
+    inside: bool,
+    /// The window's fullscreen state as last seen, and the state we asked for and wait to see: a change we did not
+    /// ask for (the macOS green button) goes into the pref instead of being undone.
+    full_seen: bool,
+    full_asked: Option<bool>,
 }
 
 impl ApplicationHandler for App {
@@ -183,6 +189,8 @@ impl ApplicationHandler for App {
         w.set_cursor_visible(false); // the game draws its own pointer
         let ctx = softbuffer::Context::new(w.clone()).expect("softbuffer context");
         let surface = Surface::new(&ctx, w.clone()).expect("softbuffer surface");
+        self.full_asked = self.game.assets.prefs.borrow().fullscreen.then_some(true);
+        self.full_seen = w.fullscreen().is_some();
         self.window = Some((w, surface));
         self.last = Instant::now();
     }
@@ -193,13 +201,20 @@ impl ApplicationHandler for App {
         let size = w.inner_size();
         let integer = self.game.assets.prefs.borrow().integer_scale;
         match event {
-            WindowEvent::CloseRequested => el.exit(),
-            WindowEvent::ModifiersChanged(m) => self.alt = m.state().alt_key(),
-            WindowEvent::CursorMoved { position, .. } => {
-                if let Some(p) = gfx::to_frame(gfx::fit(size.width as usize, size.height as usize, integer), position.x, position.y) {
-                    input.mouse = p;
-                }
+            WindowEvent::CloseRequested => {
+                self.game.screen.on_close(&self.game.assets);
+                el.exit()
             }
+            WindowEvent::ModifiersChanged(m) => self.alt = m.state().alt_key(),
+            // over the letterbox bars the pointer stays at the picture's edge, and clicks there do nothing
+            WindowEvent::CursorMoved { position, .. } => {
+                let r = gfx::fit(size.width as usize, size.height as usize, integer);
+                self.inside = gfx::to_frame(r, position.x, position.y).is_some();
+                input.mouse = gfx::to_frame_clamped(r, position.x, position.y);
+            }
+            WindowEvent::CursorLeft { .. } => self.inside = false,
+            WindowEvent::Focused(false) => (input.held, self.alt) = (None, false),
+            WindowEvent::MouseInput { state: ElementState::Pressed, .. } if !self.inside => {}
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
                 let (x, y) = input.mouse;
                 match button {
@@ -216,6 +231,9 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && (event.logical_key == WKey::Named(NamedKey::F11) || self.alt && event.logical_key == WKey::Named(NamedKey::Enter)) =>
             {
+                if event.repeat {
+                    return;
+                }
                 let mut p = self.game.assets.prefs.borrow_mut();
                 p.fullscreen ^= true;
                 if let Err(e) = p.save(&self.game.assets.user_saves) {
@@ -236,15 +254,27 @@ impl ApplicationHandler for App {
                         .map(|i| Key::Fn(i as u8 + 1)),
                     _ => event.text.as_ref().and_then(|t| t.chars().next()).and_then(input::cp437).map(Key::Char),
                 };
+                // OS key repeat only types: a held Esc, Enter or function key acts once
+                if event.repeat && !matches!(key, Some(Key::Char(_) | Key::Backspace)) {
+                    return;
+                }
                 input.events.extend(key.map(Event::Key));
             }
             WindowEvent::RedrawRequested => {
                 let (Some(dw), Some(dh)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
-                surface.resize(dw, dh).expect("resize surface");
+                // a surface error (window going away, display change) skips this frame
+                if let Err(e) = surface.resize(dw, dh) {
+                    return eprintln!("resize surface: {e}");
+                }
                 self.game.render();
-                let mut buf = surface.buffer_mut().expect("surface buffer");
+                let mut buf = match surface.buffer_mut() {
+                    Ok(b) => b,
+                    Err(e) => return eprintln!("surface buffer: {e}"),
+                };
                 self.game.frame.present(&mut buf, size.width as usize, size.height as usize, integer);
-                buf.present().expect("present");
+                if let Err(e) = buf.present() {
+                    eprintln!("present: {e}");
+                }
             }
             _ => {}
         }
@@ -267,9 +297,20 @@ impl ApplicationHandler for App {
             }
         }
         if let Some((w, _)) = &self.window {
-            let full = self.game.assets.prefs.borrow().fullscreen;
-            if w.fullscreen().is_some() != full {
-                w.set_fullscreen(full.then(|| Fullscreen::Borderless(None)));
+            let os = w.fullscreen().is_some();
+            let mut p = self.game.assets.prefs.borrow_mut();
+            if os != self.full_seen {
+                self.full_seen = os;
+                // not the change we asked for: the player used the window's own control, remember it
+                if self.full_asked.take() != Some(os) && p.fullscreen != os {
+                    p.fullscreen = os;
+                    if let Err(e) = p.save(&self.game.assets.user_saves) {
+                        eprintln!("prefs: {e}");
+                    }
+                }
+            } else if p.fullscreen != os && self.full_asked != Some(p.fullscreen) {
+                w.set_fullscreen(p.fullscreen.then(|| Fullscreen::Borderless(None)));
+                self.full_asked = Some(p.fullscreen);
             }
             w.request_redraw();
         }
@@ -287,10 +328,7 @@ fn window_icon() -> Option<winit::window::Icon> {
 
 fn main() {
     let args = parse_args().unwrap_or_else(|e| setup::fatal(&e, 2));
-    let mut assets = Assets::load(args.data.clone(), args.config.clone(), args.saves.clone()).unwrap_or_else(|e| setup::fatal(&format!("loading {}: {e}", args.data.display()), 1));
-    if let Some(d) = &args.save_dir {
-        assets.user_saves = d.clone();
-    }
+    let mut assets = Assets::load(args.data.clone(), args.config.clone(), args.saves.clone(), args.save_dir.clone()).unwrap_or_else(|e| setup::fatal(&format!("loading {}: {e}", args.data.display()), 1));
     if let Some(m) = args.mode
         && let Err(e) = assets.set_hicolor(m == 3)
     {
@@ -325,6 +363,6 @@ fn main() {
     }
 
     let el = EventLoop::new().expect("event loop");
-    let mut app = App { game, window: None, last: Instant::now(), acc: Duration::ZERO, alt: false };
+    let mut app = App { game, window: None, last: Instant::now(), acc: Duration::ZERO, alt: false, inside: true, full_seen: false, full_asked: None };
     el.run_app(&mut app).expect("event loop");
 }

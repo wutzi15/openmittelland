@@ -59,7 +59,8 @@ pub fn check(st: &mut State, h: usize, ch: &mut dyn Choices) -> Vec<Event> {
         18 => (cnt > 159_999, None),
         19 => (cnt > 39_999, None),
         20 => (nw > 750_000, None),
-        21 => ((0..3).all(|b| strictness(&st.globals, b) >= 2), Some(3)),
+        // all three books liberal (strictness below 2) for four own turns (rules-72 §6 corrects rules-10 §3)
+        21 => ((0..3).all(|b| strictness(&st.globals, b) < 2), Some(3)),
         22 => (cnt > 6, None),
         23 => (st.props_of(h, KIND_CASTLE).count() >= 3, Some(2)),
         24 => (office(&p, 13, 255, 6), Some(6)),
@@ -122,5 +123,29 @@ mod tests {
         assert_eq!(strictness(&g, 1), 3);
         // church: 1+0+1+1+1+0+1+1+1 = 7, max tithe 15 > 9 => 8 / 2
         assert_eq!(strictness(&g, 2), 4);
+    }
+
+    /// rules-72 §6: mission 21 needs all three law books below strictness 2 for four own turns; the start books
+    /// (2, 3, 4) do not count.
+    #[test]
+    fn rules72_s6_mission21_liberal_books() {
+        let mut st = State::new_game(1, 0, &[HumanSetup { mission: Some(21), ..HumanSetup::test(2) }]).unwrap();
+        let h = st.current as usize;
+        assert_eq!((0..3).map(|b| strictness(&st.globals, b)).collect::<Vec<_>>(), vec![2, 3, 4]);
+        for _ in 0..6 {
+            assert!(check(&mut st, h, &mut crate::Auto).is_empty());
+        }
+        for b in 0..3 {
+            for i in 0..10 {
+                st.globals.set_law(b, i, 0);
+            }
+        }
+        for (i, v) in [(5, 50), (6, 50), (7, 10000), (8, 10)] {
+            st.globals.set_law(0, i, v);
+        }
+        for _ in 0..3 {
+            assert!(check(&mut st, h, &mut crate::Auto).is_empty());
+        }
+        assert_eq!(check(&mut st, h, &mut crate::Auto), vec![Event::MissionDone { person: h as u8, mission: 21 }]);
     }
 }

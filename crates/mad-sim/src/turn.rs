@@ -113,6 +113,8 @@ pub enum Command {
     Candles,
     Pray,
     Alms,
+    /// House rule `late_sinks`: pay for a public building in a city with an own branch (`State::endow_check`).
+    Endow { city: u8 },
 }
 
 /// Storage offers per city (`0x85D01`, three u16 per city, value + 10000 = stone; rules-09 §5.8).
@@ -280,6 +282,7 @@ impl State {
             }
         }
         if self.year > 1600 {
+            self.rivals_sell();
             ev.extend(self.arrivals(h));
             // troop orders 51/53/54 return to the home garrison (rules-07 §4)
             for t in [51u8, 53, 54] {
@@ -413,7 +416,7 @@ impl State {
         let mut ev = vec![];
         let hb = h as u8;
         let mut cash = 0i32;
-        let bonus = if self.heap.all(42, hb, ANY).into_iter().any(|i| self.heap.recs[i][3] < 7) { 2 } else { 0 };
+        let bonus = self.sale_bonus(h);
         for i in self.heap.all(9, hb, ANY) {
             let r = self.heap.recs[i].clone();
             self.heap.delete(i);
@@ -436,12 +439,10 @@ impl State {
             }
             match kind {
                 2 | 3 if dest < CITIES => {
-                    let rev = qty as i32 * (self.cities[dest].price(g) as i32 + bonus);
+                    let rev = self.market_sale(dest, g, qty as u32, bonus) as i32;
                     let s = self.globals.sales(g, dest).wrapping_add(rev as u32);
                     self.globals.set_sales(g, dest, s);
                     cash += rev;
-                    let sold = self.cities[dest].sold(g) + qty as u32;
-                    self.cities[dest].set_sold(g, sold);
                     self.add_transporters(src, t, cnt, cond);
                     ev.push(Event::Sold { branch: src as u8, good: g as u8, city: dest as u8, qty, revenue: rev });
                 }
@@ -453,7 +454,8 @@ impl State {
                     }
                     None => back(self, &mut ev),
                 },
-                _ => {}
+                // a sale to no city (or an unknown kind): the load comes back instead of vanishing
+                _ => back(self, &mut ev),
             }
         }
         self.add_cash(h, cash);
@@ -467,14 +469,16 @@ impl State {
         if self.current >= NOBODY || !(1..=4).contains(&self.phase) {
             return vec![Event::Refused("not in the Kontor")];
         }
-        let own = |st: &State, b: u8| (b as usize) < PROPS && st.props[b as usize].owner() as usize == h && st.props[b as usize].kind() != KIND_FREE;
+        if !self.validate(&cmd) {
+            return vec![Event::Refused("not allowed")];
+        }
         let mut ev = vec![];
         match cmd {
             Command::EndTurn => {
                 self.phase = 5;
                 ev.extend(self.run(ch));
             }
-            Command::SetOrder { branch, slot, mut order } if own(self, branch) && slot < 4 => {
+            Command::SetOrder { branch, slot, mut order } => {
                 let (b, k) = (branch as usize, slot as usize);
                 // rules-36 §4, §6: an edit leaves the status to the redraw refresh: a confirmed order is reserved
                 // again and stays confirmed while feasible, else drops to 0; any other order shows its feasibility
@@ -495,7 +499,7 @@ impl State {
                     self.reserve(b, k, true);
                 }
             }
-            Command::ConfirmOrder { branch, slot, on } if own(self, branch) && slot < 4 => {
+            Command::ConfirmOrder { branch, slot, on } => {
                 let (b, k) = (branch as usize, slot as usize);
                 let mut o = self.props[b].order(k);
                 if on && o[7] == ST_POSSIBLE && self.order_feasible(b, k) {
@@ -507,7 +511,7 @@ impl State {
                 }
                 self.props[b].set_order(k, o);
             }
-            Command::BuyStorage { branch, k } if own(self, branch) && k < 3 => {
+            Command::BuyStorage { branch, k } => {
                 let b = branch as usize;
                 let c = self.props[b].loc() as usize;
                 let v = self.offer(c, k as usize);
@@ -523,7 +527,7 @@ impl State {
                     self.set_offer(c, k as usize, if capped { v - size } else { 0 });
                 }
             }
-            Command::SellStorage { branch, m2, stone } if own(self, branch) => {
+            Command::SellStorage { branch, m2, stone } => {
                 let b = branch as usize;
                 let c = self.props[b].loc() as usize;
                 let cur = if stone { self.props[b].stone() } else { self.props[b].wood() };
@@ -532,7 +536,7 @@ impl State {
                 self.add_cash(h, m2 as i32 * price);
                 if stone { self.props[b].set_stone(cur - m2) } else { self.props[b].set_wood(cur - m2) }
             }
-            Command::BuildTransporters { branch, t, n } if own(self, branch) && (t as usize) < TRANSPORTERS => {
+            Command::BuildTransporters { branch, t, n } => {
                 // rules-34 §4: one type-10 record per kind with counter BT[k], reused; at most 99 pending
                 // (the stock is not counted, correction to rules-02 §6)
                 let b = branch as usize;
@@ -553,7 +557,7 @@ impl State {
                     self.heap.recs[i][5] += n;
                 }
             }
-            Command::SellTransporters { branch, t, n } if own(self, branch) && (t as usize) < TRANSPORTERS => {
+            Command::SellTransporters { branch, t, n } => {
                 let b = branch as usize;
                 let (t, c) = (t as usize, self.props[b].loc() as usize);
                 let n = n.min(self.props[b].trans(t));
@@ -562,7 +566,7 @@ impl State {
                 let left = self.props[b].trans(t) - n;
                 self.props[b].set_trans(t, left);
             }
-            Command::RepairTransporters { branch, t, n } if own(self, branch) && (t as usize) < TRANSPORTERS => {
+            Command::RepairTransporters { branch, t, n } => {
                 // rules-34 §4: one type-11 record per kind (counter 1), reused; the window bills page 1's kind
                 // t % 3 at its condition and price, also for page-2 kinds (rules-02 §6 quirk)
                 let b = branch as usize;
@@ -585,12 +589,16 @@ impl State {
                     }
                 }
             }
-            Command::SetPay { which, pct } => match which {
-                0 => self.persons[h].set_pay_directors(pct),
-                1 => self.persons[h].set_pay_workers(pct),
-                2 => self.persons[h].set_pay_mercs(pct),
-                _ => self.persons[h].set_pay_robbers(pct),
-            },
+            Command::SetPay { which, pct } => {
+                // rules-54: the wage spinner keeps 50..150 % in even steps
+                let pct = pct.clamp(50, 150) & !1;
+                match which {
+                    0 => self.persons[h].set_pay_directors(pct),
+                    1 => self.persons[h].set_pay_workers(pct),
+                    2 => self.persons[h].set_pay_mercs(pct),
+                    _ => self.persons[h].set_pay_robbers(pct),
+                }
+            }
             Command::Apply { loc, idx, on } => {
                 if !on || self.eligibility(h, loc as usize, idx as usize) == 2 {
                     self.apply_for(h, loc as usize, idx as usize, on);
@@ -600,7 +608,8 @@ impl State {
                 let p = self.office_tree_prices(h);
                 ev.push(Event::TreePrices(p));
             }
-            Command::Bribe { target, amount } => ev.extend(self.bribe(h, target as usize, amount)),
+            // rules-04 §5.1: the spinner runs 0..cash
+            Command::Bribe { target, amount } => ev.extend(self.bribe(h, target as usize, amount.min(self.persons[h].cash()))),
             Command::Spies { target, price } => self.spies(h, target as usize, price),
             Command::CancelSpies { target } => self.cancel_spies(h, target as usize),
             Command::Saboteur { target, price } => self.saboteur(h, target as usize, price),
@@ -622,14 +631,9 @@ impl State {
                 }
                 Err(text) => ev.push(Event::Notice { text }),
             },
-            Command::TakeMistress if has(self, h, 4) => self.take_mistress(h, &mut ev),
-            Command::NameChild { slot, name } => {
-                let ok = self.heap.all(31, h as u8, ANY).into_iter().any(|i| self.heap.recs[i][5] == slot);
-                if ok && (slot as usize) < 32 {
-                    self.set_name_str(slot as usize, &name);
-                }
-            }
-            Command::Recruit { prop, money } if own(self, prop) => {
+            Command::TakeMistress => self.take_mistress(h, &mut ev),
+            Command::NameChild { slot, name } => self.set_name_str(slot as usize, &name),
+            Command::Recruit { prop, money } => {
                 let money = money.min(9999); // rules-26 §5.2: per investment, no per-turn total
                 if money > 0
                     && let Some(i) = self.heap.alloc(15, h as u8, prop, 1) {
@@ -637,7 +641,7 @@ impl State {
                         heap::w16(&mut self.heap.recs[i], 4, money);
                     }
             }
-            Command::Manoeuvre { prop } if own(self, prop) => self.manoeuvre(prop as usize),
+            Command::Manoeuvre { prop } => self.manoeuvre(prop as usize),
             Command::ViewScores => {
                 let (tax, tithe) = self.tax_tithe(h);
                 ev.push(Event::Scores { tax, tithe });
@@ -660,11 +664,11 @@ impl State {
                     ev.push(Event::Song { song, mode: 2 });
                 }
             }
-            Command::Dismiss { prop, slot, amount } if own(self, prop) && slot < 4 => {
+            Command::Dismiss { prop, slot, amount } => {
                 let pr = &mut self.props[prop as usize];
                 pr.set_troops(slot as usize, pr.troops(slot as usize).saturating_sub(amount));
             }
-            Command::Fortify { prop, which, amount } if own(self, prop) && which < 2 => {
+            Command::Fortify { prop, which, amount } => {
                 let q = prop as usize;
                 let cost = self.fortify_cost(q, which, amount);
                 let add = self.fortify_amount(q, which, amount);
@@ -674,31 +678,31 @@ impl State {
                     self.pay(h, cost);
                 }
             }
-            Command::TollRate { prop, rate } if own(self, prop) && self.props[prop as usize].kind() == KIND_CASTLE => {
+            Command::TollRate { prop, rate } => {
                 let k = self.props[prop as usize].loc() as usize - 14;
                 self.castles[k].toll_rate = rate.min(14);
             }
             Command::FileTrial { target } => ev.extend(self.file_trial(h, target as usize)),
-            Command::PlanFeast { branch, size, musicians, years } if (branch as usize) < PROPS => {
+            Command::PlanFeast { branch, size, musicians, years } => {
                 ev.extend(self.plan_feast(h, branch as usize, size, musicians, years))
             }
             Command::Insult { target } => ev.extend(self.insult(h, target as usize, ch)),
-            Command::Convert if self.persons[h].religion() != 2 => self.convert(h),
-            Command::LeaveChurch if self.persons[h].religion() != 2 => self.leave_church(h),
+            Command::Convert => self.convert(h),
+            Command::LeaveChurch => self.leave_church(h),
             Command::Indulgence => {
                 self.indulgence(h);
             }
-            Command::AuctionTransporters { branch, t, n } if own(self, branch) && (t as usize) < TRANSPORTERS => {
+            Command::AuctionTransporters { branch, t, n } => {
                 self.lot_transporters(h, branch as usize, t as usize, n)
             }
-            Command::AuctionProperty { prop } if own(self, prop) => self.lot_property(h, prop as usize),
-            Command::WithdrawLot { prop } if own(self, prop) => {
+            Command::AuctionProperty { prop } => self.lot_property(h, prop as usize),
+            Command::WithdrawLot { prop } => {
                 if let Some(i) = self.heap.find(14, h as u8, prop) {
                     self.heap.delete(i);
                 }
             }
-            Command::CastleOffers { prop } if own(self, prop) => self.castle_offers(prop as usize),
-            Command::Interest { prop, on } if (prop as usize) < PROPS && !own(self, prop) => {
+            Command::CastleOffers { prop } => self.castle_offers(prop as usize),
+            Command::Interest { prop, on } => {
                 let mine = self.heap.find(17, h as u8, prop);
                 match (on, mine) {
                     (true, None) if self.heap.all(17, crate::heap::ANY, prop).len() < 6 => {
@@ -708,23 +712,17 @@ impl State {
                     _ => {}
                 }
             }
-            Command::SellCastle { prop, buyer } if own(self, prop) => self.sell_castle(h, prop as usize, buyer as usize, ch),
-            Command::Privilege { holder, code, a, b } if (holder as usize) < PERSONS => {
+            Command::SellCastle { prop, buyer } => self.sell_castle(h, prop as usize, buyer as usize, ch),
+            Command::Privilege { holder, code, a, b } => {
                 ev.extend(self.use_privilege(h, holder as usize, code, a, b, ch))
             }
-            Command::Testament { d } if has(self, h, 6) => self.testament_step(h, d as i32),
-            Command::PrivilegeView { holder, code } if (holder as usize) < PERSONS => {
-                let x = holder as usize;
-                let cost = match code {
-                    48 | 74 | 79 | 55 => self.standing(x, 20),
-                    53 | 54 | 84 | 80 | 81 => self.standing(x, 30),
-                    86 => self.standing(h, 10),
-                    85 => self.standing(x, 35),
-                    _ => 0,
-                };
+            Command::Testament { d } => self.testament_step(h, d as i32),
+            Command::PrivilegeView { holder, code } => {
+                let cost = self.privilege_cost(h, holder as usize, code);
+                self.priv_cost = Some((holder, code, cost));
                 ev.push(Event::PrivCost { code, cost });
             }
-            Command::EditLaw { book, i, delta } if book < 3 && i < 10 && has(self, h, [56, 59, 82][book as usize]) => {
+            Command::EditLaw { book, i, delta } => {
                 let (b, i) = (book as usize, i as usize);
                 let old = self.globals.law(b, i) as i64;
                 let range = match (b, i) {
@@ -741,38 +739,32 @@ impl State {
                 };
                 self.globals.set_law(b, i, v as u32);
             }
-            Command::HireDirector { branch } if own(self, branch) && self.props[branch as usize].kind() == KIND_BRANCH => {
+            Command::HireDirector { branch } => {
                 self.hire_director(h, branch as usize, ch)
             }
-            Command::FireDirector { branch } if own(self, branch) => self.props[branch as usize].set_director(NONE),
-            Command::SetBudget { branch, budget } if own(self, branch) => self.props[branch as usize].set_budget(budget),
+            Command::FireDirector { branch } => self.props[branch as usize].set_director(NONE),
+            Command::SetBudget { branch, budget } => self.props[branch as usize].set_budget(budget),
             Command::BuyBranch { city } => ev.extend(self.buy_branch(h, city as usize)),
-            Command::SellBranch { branch } if own(self, branch) && self.props[branch as usize].kind() == KIND_BRANCH => {
+            Command::SellBranch { branch } => {
                 ev.extend(self.sell_branch(h, branch as usize))
             }
-            Command::SellStock { branch, good, qty } if own(self, branch) && self.props[branch as usize].kind() == KIND_BRANCH => {
+            Command::SellStock { branch, good, qty } => {
                 self.sell_local(h, branch as usize, (good != 0xFF).then_some(good as usize), qty);
             }
-            Command::BuyResidence { branch, k } if own(self, branch) && self.props[branch as usize].kind() == KIND_BRANCH => {
+            Command::BuyResidence { branch, k } => {
                 ev.extend(self.buy_residence(h, branch as usize, k as usize))
             }
-            Command::BuildResidence { branch, level } if own(self, branch) && self.props[branch as usize].kind() == KIND_BRANCH => {
+            Command::BuildResidence { branch, level } => {
                 ev.extend(self.build_residence(h, branch as usize, level))
             }
-            Command::SellResidence { branch } if own(self, branch) => {
+            Command::SellResidence { branch } => {
                 self.sell_residence(h, branch as usize);
             }
-            Command::ExtendResidence { branch, bits } if own(self, branch) => ev.extend(self.extend_residence(h, branch as usize, bits)),
-            Command::RenovateResidence { branch } if own(self, branch) => ev.extend(self.renovate_residence(h, branch as usize)),
+            Command::ExtendResidence { branch, bits } => ev.extend(self.extend_residence(h, branch as usize, bits)),
+            Command::RenovateResidence { branch } => ev.extend(self.renovate_residence(h, branch as usize)),
             Command::AskLender => ev.extend(self.ask_lender(h, ch)),
-            Command::RepayLoan { loan }
-                if (loan as usize) < self.heap.recs.len()
-                    && self.heap.live(loan as usize)
-                    && self.heap.recs[loan as usize][0] == 56
-                    && self.heap.recs[loan as usize][1] as usize == h =>
-            {
-                self.repay_loan(loan as usize)
-            }
+            Command::Endow { city } => ev.push(self.endow(h, city as usize)),
+            Command::RepayLoan { loan } => self.repay_loan(loan as usize),
             Command::JoinChurch { religion } => self.join_church(h, religion),
             Command::GiveUp => {
                 self.give_up(h);
@@ -781,9 +773,90 @@ impl State {
             Command::Candles => self.candles(h),
             Command::Pray => self.pray(),
             Command::Alms => self.alms(h),
-            _ => ev.push(Event::Refused("not allowed")),
         }
         ev
+    }
+
+    /// Sanity checks of a Kontor command of the current human against the state: indices in range, the property of
+    /// the right kind and owned (for interest: somebody else's castle or camp), persons in use, the privilege held.
+    /// `apply` refuses a command that fails here without touching the state.
+    fn validate(&self, cmd: &Command) -> bool {
+        let h = self.current as usize;
+        let mine = |p: u8| (p as usize) < PROPS && self.props[p as usize].owner() as usize == h && self.props[p as usize].kind() != KIND_FREE;
+        let branch = |p: u8| mine(p) && self.props[p as usize].kind() == KIND_BRANCH;
+        let fort = |p: u8| mine(p) && matches!(self.props[p as usize].kind(), KIND_CASTLE | KIND_CAMP);
+        let person = |p: u8| (p as usize) < PERSONS && self.persons[p as usize].used();
+        let tr = |t: u8| (t as usize) < TRANSPORTERS;
+        match *cmd {
+            Command::SetOrder { branch: b, slot, .. } | Command::ConfirmOrder { branch: b, slot, .. } => mine(b) && slot < 4,
+            Command::BuyStorage { branch: b, k } | Command::BuyResidence { branch: b, k } => branch(b) && k < 3,
+            Command::BuildTransporters { branch: b, t, .. }
+            | Command::SellTransporters { branch: b, t, .. }
+            | Command::RepairTransporters { branch: b, t, .. }
+            | Command::AuctionTransporters { branch: b, t, .. } => branch(b) && tr(t),
+            Command::BuildResidence { branch: b, level } => branch(b) && level < 10,
+            Command::SellStorage { branch: b, .. }
+            | Command::HireDirector { branch: b }
+            | Command::FireDirector { branch: b }
+            | Command::SetBudget { branch: b, .. }
+            | Command::SellBranch { branch: b }
+            | Command::SellResidence { branch: b }
+            | Command::ExtendResidence { branch: b, .. }
+            | Command::RenovateResidence { branch: b } => branch(b),
+            Command::SellStock { branch: b, good, .. } => branch(b) && (good == 0xFF || (good as usize) < GOODS),
+            Command::PlanFeast { branch: b, .. } => (b as usize) < PROPS,
+            Command::SetPay { which, .. } => which < 4,
+            Command::Endow { city } => (city as usize) < CITIES,
+            // places 0..13; the last index is 9 in a city, 12 in a county, 10 in the principality (rules-44 §3)
+            Command::Apply { loc, idx, .. } => loc < 14 && idx <= [9, 12, 10][(loc >= 10) as usize + (loc == 13) as usize],
+            Command::Bribe { target, .. }
+            | Command::CancelSpies { target }
+            | Command::CancelSaboteur { target }
+            | Command::Blackmail { target }
+            | Command::FileTrial { target }
+            | Command::Insult { target } => person(target),
+            Command::Spies { target, price } | Command::Saboteur { target, price } => person(target) && price <= 9_999_999,
+            Command::Denounce { victim, listener } => person(victim) && person(listener),
+            Command::TakeMistress => has(self, h, 4),
+            Command::Testament { .. } => has(self, h, 6),
+            // only a born child's reserved name slot (counter below 45, rules-05 §4)
+            Command::NameChild { slot, .. } => {
+                slot < 32 && self.heap.all(31, h as u8, ANY).into_iter().any(|i| self.heap.recs[i][3] < 45 && self.heap.recs[i][5] == slot)
+            }
+            Command::Recruit { prop, .. } | Command::Manoeuvre { prop } | Command::CastleOffers { prop } => fort(prop),
+            Command::Dismiss { prop, slot, .. } => fort(prop) && slot < 4,
+            Command::Fortify { prop, which, .. } => fort(prop) && which < 2,
+            Command::TollRate { prop, .. } => fort(prop) && self.props[prop as usize].kind() == KIND_CASTLE,
+            Command::AuctionProperty { prop } | Command::WithdrawLot { prop } => mine(prop),
+            Command::SellCastle { prop, buyer } => fort(prop) && person(buyer),
+            Command::Interest { prop, .. } => {
+                (prop as usize) < PROPS && !mine(prop) && matches!(self.props[prop as usize].kind(), KIND_CASTLE | KIND_CAMP)
+            }
+            Command::Privilege { holder, .. } | Command::PrivilegeView { holder, .. } => person(holder),
+            Command::EditLaw { book, i, .. } => book < 3 && i < 10 && has(self, h, [56, 59, 82][book as usize]),
+            Command::RepayLoan { loan } => {
+                let l = loan as usize;
+                l < self.heap.recs.len() && self.heap.live(l) && self.heap.recs[l][0] == 56 && self.heap.recs[l][1] as usize == h
+            }
+            Command::Convert | Command::LeaveChurch => self.persons[h].religion() != 2,
+            Command::EndTurn
+            | Command::OfficeTree
+            | Command::Matchmaker
+            | Command::ManoeuvreView
+            | Command::KontorView
+            | Command::Music { .. }
+            | Command::IndulgenceView
+            | Command::ApplyView
+            | Command::ViewScores
+            | Command::BuyBranch { .. }
+            | Command::AskLender
+            | Command::JoinChurch { .. }
+            | Command::GiveUp
+            | Command::Indulgence
+            | Command::Candles
+            | Command::Pray
+            | Command::Alms => true,
+        }
     }
 
     // ---- castles (rules-07 §2) ----
@@ -861,8 +934,6 @@ impl State {
         let [troops, robbers] = self.troop_pay(h);
         // 2 orders
         let (mut wages, mut means, mut transport, mut toll) = (0i32, 0i32, 0i32, 0i32);
-        let inf = self.globals.d(ga::INFLATION);
-        let _ = inf;
         for b in self.props_of(h, KIND_BRANCH).collect::<Vec<_>>() {
             let c = self.props[b].loc() as usize;
             let before = (wages, means, transport);
@@ -892,9 +963,8 @@ impl State {
                         let s = self.props[src].stock(g) - qty;
                         self.props[src].set_stock(g, s);
                         transport += ((if kind == 7 { 3 } else { 2 }) * (TRIP_COST[t] * cnt as i32 + self.ri(10))) / 2;
+                        // delivered to the branch city (below)
                         kind -= 2;
-                        // delivered to the branch city
-                        let _ = dest;
                     } else {
                         transport += TRIP_COST[t] * cnt as i32 + self.ri(10);
                         if kind & 1 == 1 {
@@ -1075,7 +1145,7 @@ impl State {
         if self.heap.has(0, hb) {
             ev.extend(crate::missions::check(self, h, ch));
         }
-        self.life_and_death(h, ch, &mut ev);
+        self.life_and_death(h, &mut ev);
         ev
     }
 
@@ -1345,6 +1415,7 @@ impl State {
                 r[4] += 1;
             }
         }
+        self.rivals_produce();
         // evidence pass, last step (rules-04b §2.3)
         for i in self.heap.all(6, ANY, ANY) {
             let t = self.heap.recs[i][4] as usize;
@@ -1585,6 +1656,93 @@ mod tests {
         let s = |st: &State, k| st.props[b].order(k)[7];
         assert_eq!((s(&st, 0), s(&st, 1), s(&st, 2)), (ST_IMPOSSIBLE, ST_CONFIRMED, ST_IMPOSSIBLE));
         assert_eq!((st.props[b].stock(0), st.props[b].trans(0)), (2, 1), "slot 1 reserved again");
+    }
+
+    /// A sale to a location that is no city is infeasible; a shipment record that names one anyway (old save) brings
+    /// its goods and transporters home instead of dropping them.
+    #[test]
+    fn sale_to_non_city() {
+        let mut st = game(5);
+        let h = st.current as usize;
+        let b = st.props_of(h, KIND_BRANCH).next().unwrap();
+        st.props[b].set_stock(0, 50);
+        st.props[b].set_trans(0, 2);
+        st.apply(Command::SetOrder { branch: b as u8, slot: 1, order: transport_order(2, 50, 0, 1, 0, 12, 0) }, &mut Auto);
+        assert_eq!(st.props[b].order(1)[7], ST_IMPOSSIBLE);
+        st.year = 1601;
+        let i = st.heap.alloc(9, h as u8, b as u8, 0).unwrap();
+        let r = &mut st.heap.recs[i];
+        r[4] = 2;
+        heap::w16(r, 5, 30);
+        r[7] = 0;
+        r[8] = 1;
+        r[9] = 0;
+        r[10] = 12;
+        r[11] = 90;
+        let ev = st.arrivals(h);
+        assert!(ev.iter().any(|e| matches!(e, Event::Returned { .. })));
+        assert_eq!((st.props[b].stock(0), st.props[b].trans(0)), (80, 3));
+    }
+
+    /// `validate`: branch actions on a castle, person targets out of range or unused, an unborn child's name slot are
+    /// refused without any state change (each used to panic or write somewhere else).
+    #[test]
+    fn invalid_commands_refused_unchanged() {
+        let base = game(5);
+        let h = base.current as usize;
+        let c = (0..PROPS).find(|&p| base.props[p].kind() == KIND_CASTLE).unwrap() as u8;
+        let unused = (0..PERSONS).find(|&p| !base.persons[p].used()).map_or(NOBODY, |p| p as u8);
+        let mut cmds = vec![
+            Command::BuyStorage { branch: c, k: 0 },
+            Command::SellStorage { branch: c, m2: 1, stone: false },
+            Command::BuildTransporters { branch: c, t: 0, n: 1 },
+            Command::SellTransporters { branch: c, t: 0, n: 1 },
+            Command::RepairTransporters { branch: c, t: 0, n: 1 },
+            Command::SetBudget { branch: c, budget: 5 },
+            Command::SetPay { which: 4, pct: 100 },
+        ];
+        for t in [200u8, unused] {
+            cmds.extend([
+                Command::Bribe { target: t, amount: 10 },
+                Command::Blackmail { target: t },
+                Command::Denounce { victim: 3, listener: t },
+                Command::FileTrial { target: t },
+                Command::Insult { target: t },
+                Command::Spies { target: t, price: 300 },
+                Command::Saboteur { target: t, price: 300 },
+                Command::CancelSpies { target: t },
+            ]);
+        }
+        for cmd in cmds {
+            let mut st = base.clone();
+            st.props[c as usize].set_owner(h as u8);
+            let before = st.to_snapshot();
+            let ev = st.apply(cmd.clone(), &mut Auto);
+            assert_eq!(ev, vec![Event::Refused("not allowed")], "{cmd:?}");
+            assert!(st.to_snapshot() == before, "{cmd:?} changed the state");
+        }
+        // a castle branch action on the player's own castle used to index city 14
+        let mut st = base.clone();
+        let b = st.props_of(h, KIND_BRANCH).next().unwrap() as u8;
+        st.apply(Command::BuyStorage { branch: b, k: 0 }, &mut Auto);
+        // the child scheduled but not born has no name slot yet: slot byte 0 would rename slot 0
+        let mut st = base.clone();
+        st.schedule_child(h);
+        let slot = st.persons[h].name();
+        let name = st.name_str(slot as usize);
+        st.apply(Command::NameChild { slot, name: "Hacked".into() }, &mut Auto);
+        assert_eq!(st.name_str(slot as usize), name);
+    }
+
+    /// rules-54: wages stay within 50..150 % in even steps.
+    #[test]
+    fn rules54_set_pay_clamped() {
+        let mut st = game(5);
+        let h = st.current as usize;
+        st.apply(Command::SetPay { which: 0, pct: 255 }, &mut Auto);
+        st.apply(Command::SetPay { which: 1, pct: 0 }, &mut Auto);
+        st.apply(Command::SetPay { which: 2, pct: 101 }, &mut Auto);
+        assert_eq!((st.persons[h].pay_directors(), st.persons[h].pay_workers(), st.persons[h].pay_mercs()), (150, 50, 100));
     }
 
     /// rules-01 §3.3 city growth 0.0 .. 4.9 %.

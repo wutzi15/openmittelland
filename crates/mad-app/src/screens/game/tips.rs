@@ -78,7 +78,7 @@ fn pref_tip(k: Pref) -> (&'static str, &'static str) {
         Pref::OrderCopy => ("Aufträge kopieren\nTaste C kopiert die Aufträge einer\nNiederlassung, Taste E fügt sie ein.", "Copy orders\nKey C copies a branch's orders,\nkey E pastes them."),
         Pref::Confirmations => ("Sicherheitsfragen\nFragt vor Bestechung, Erpressung, Spionen\nund anderem, das nicht zurückgeht.", "Confirmations\nAsks before bribes, blackmail, spies\nand other things that can't be undone."),
         Pref::OfficeInfo => ("Amtsinfo\nIm Ämterbaum: wer ein Amt vergibt, die\nBewerber und wie die Wahl steht.", "Office info\nIn the office tree: who appoints, the\napplicants and how the vote stands."),
-        Pref::DebtMercy => ("Gnade bei Schulden (Hausregel)\nSchulden nehmen nie die letzte\nNiederlassung, es urteilen die Gläubiger.", "Debt mercy (house rule)\nDebt never takes your last branch,\nthe creditors judge instead."),
+        Pref::DebtMercy => ("Gnade bei Schulden (Hausregel)\nDie Pfändung nimmt nie die letzte Niederlassung,\nes urteilen die Geschworenen (Schuldturm möglich).", "Debt mercy (house rule)\nA seizure never takes your last branch,\nthe jury judges instead (debtors' tower possible)."),
         Pref::ContestNames => ("Wettbewerbsnamen\nZeitungswettbewerb: Namen für Salz, Tuch,\nSilber, Pfeffer und Waffen (im Original leer).", "Contest names\nNewspaper contest: names for Salz, Tuch,\nSilber, Pfeffer and Waffen (blank originally)."),
         Pref::MoreWorkers => ("Bis 255 Arbeiter (Hausregel)\nBis zu 255 Arbeiter statt 40, und jeder\nzählt voll (im Original ab 30..39 nur halb).", "Up to 255 workers (house rule)\nUp to 255 workers instead of 40, each\ncounts fully (originally half above 30..39)."),
     }

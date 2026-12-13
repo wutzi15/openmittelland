@@ -195,6 +195,9 @@ impl Game {
     /// Drops the held persons whose scene is gone.
     pub(super) fn release_held(&mut self) {
         let popups = &self.popups;
+        let open = |k: usize| popups.iter().any(|p| Self::owner_key(p) == k);
+        self.owned.retain(|o| open(o.0));
+        self.gone.retain(|g| open(g.3));
         self.held.retain(|h| {
             popups.iter().any(|p| match (p, h.2) {
                 (Popup::Election(el), Held::Elect(k)) => el.key == k,

@@ -51,9 +51,9 @@ pub(super) fn report_lit(lines: &[String]) -> Vec<usize> {
     lit
 }
 
-/// Ours: the Chronik window's text width and lines per page (rect [40, 30, 560, 420], 24 px lines, the title and
-/// the page items off).
-const LOG_WIDTH: usize = 530;
+/// Ours: the Chronik window's width and lines per page (rect [40, 30, 560, 420]: 396 px inside, 24 px lines, less the
+/// title's 48 px and the page links' 36 px).
+const LOG_WIDTH: i32 = 560;
 
 const LOG_LINES: usize = 13;
 
@@ -127,12 +127,21 @@ impl Game {
     /// Ours (`prefs.event_log`): the Chronik's pages, newest entry first; a page holds `LOG_LINES` printed lines, an
     /// entry as many as its width needs in the window.
     pub(super) fn log_pages(&self, assets: &Assets) -> Vec<std::ops::Range<usize>> {
-        let width = |s: &str| t(s).iter().map(|&b| assets.font.advance[b as usize] as usize).sum::<usize>();
-        pack_pages(self.log.iter().rev().map(|(y, l)| width(&format!("{y}: {l}")).div_ceil(LOG_WIDTH).max(1)), LOG_LINES)
+        // the printed lines as the window wraps them (word breaks take more lines than the width alone says)
+        let height = |s: &str| crate::text::layout(&assets.font, &[b"$L".as_slice(), &t(s), b"$N"].concat(), &[], &[], LOG_WIDTH, &[]).height;
+        let one = height("x");
+        pack_pages(self.log.iter().rev().map(|(y, l)| (1 + (height(&format!("{y}: {l}")) - one) / crate::text::LINE_H).max(1) as usize), LOG_LINES)
     }
 
     fn report_screens(&mut self, assets: &Assets, ev: Vec<SimEvent>, asked: Vec<String>) {
         let n0 = self.popups.len();
+        for e in &ev {
+            if let SimEvent::Bankrupt { person, name } = e
+                && let Some(pr) = self.before.as_ref().and_then(|b| b.get(*person as usize))
+            {
+                self.gone.push((*person as usize, pr.clone(), name.clone(), 0));
+            }
+        }
         if ev.iter().any(|e| matches!(e, SimEvent::TurnStart { .. })) {
             self.unvisited = true;
         }
@@ -140,23 +149,20 @@ impl Game {
         // "Weiterspielen? Nein" (rules-39 §8): 0x4D880(0) asks "Spiel beenden – Seid Ihr Euch sicher?"; Ja rolls the
         // credits without a game save, Nein resumes play (the mission is gone either way)
         let mission_quit = ev.iter().any(|e| matches!(e, SimEvent::GameOver)) && ev.iter().any(|e| matches!(e, SimEvent::MissionDone { .. }));
+        // ours: a failed write is told in a window after the year's report, not only on stderr
+        let mut failed = None;
         if ev.iter().any(|e| matches!(e, SimEvent::YearEnd { .. })) {
             // formats.md §3.2: slot 5 is the autosave ("letztes Spiel").
-            if let Err(e) = assets.write_save(5, &self.st.to_game_dat()) {
-                eprintln!("autosave: {e}");
-            }
-            self.store_config(assets);
+            let mut r = assets.write_save(5, &self.st.to_game_dat()).map(drop).and_then(|()| self.store_config(assets));
             // ours: the rolling history every n years (Extras), under HISTORY/<year>.DAT
             let (every, keep) = {
                 let p = assets.prefs.borrow();
                 (p.autosave_years as u16, p.history as usize)
             };
-            if every > 0
-                && self.st.year.is_multiple_of(every)
-                && let Err(e) = assets.write_history(self.st.year, &self.st.to_game_dat(), keep)
-            {
-                eprintln!("history: {e}");
+            if every > 0 && self.st.year.is_multiple_of(every) {
+                r = r.and_then(|()| assets.write_history(self.st.year, &self.st.to_game_dat(), keep).map(drop));
             }
+            failed = r.err();
         }
         let mut chronicle = None;
         // Chronicle (rules-06 §7): with the option on, the year's entry for 1600..1699 (100 EXE
@@ -275,7 +281,9 @@ impl Game {
         }
         if !turn_lines.is_empty() {
             // its banner shows the cash at the end of the turn-end settlement, not after the year end
-            if let Some(&SimEvent::TurnEndCash { cash, .. }) = rest[..cut].iter().rev().find(|e| matches!(e, SimEvent::TurnEndCash { .. })) {
+            // (after a question: the cash shown with the question, its `TurnEndCash` was among the early events)
+            let cash = rest[..cut].iter().rev().find_map(|e| if let SimEvent::TurnEndCash { cash, .. } = *e { Some(cash) } else { None });
+            if let Some(cash) = cash.or(self.turn_end.pending_cash.filter(|_| !self.turn_end.reporting_early)) {
                 self.turn_end.turn_cash = Some((turn_lines.as_ptr() as usize, cash));
             }
             self.popups.push_back(Popup::Report(turn_lines));
@@ -301,10 +309,20 @@ impl Game {
                 self.popups.push_back(Popup::Chronicle(assets.text(0xC2024)));
             }
         }
+        if let Some(e) = failed {
+            self.popups.push_back(write_failed(assets, &e));
+        }
         for e in &ev {
             if let SimEvent::BranchCosts { branch, wages, means, transport } = *e {
                 self.branch_costs.push((branch, wages + means + transport));
             }
+        }
+        // the turn-end windows so far are the ended turn's player's, whoever plays next
+        if let Some(h) = self.turn_of
+            && self.me() != Some(h)
+        {
+            let keys: Vec<usize> = self.popups.iter().skip(n0).filter(|p| matches!(p, Popup::Bill(..) | Popup::Report(_))).map(Self::owner_key).collect();
+            self.owned.extend(keys.into_iter().map(|k| (k, h)));
         }
         let Some(SimEvent::TurnStart { person, year }) = after.first() else { return };
         self.entered = false;
@@ -379,6 +397,8 @@ impl Game {
                     ([40, 380, 560, 100], [speech(229954), subst(&assets.text(0xC167C), b"%1N1", &n)].concat()),
                 ];
                 self.popups.push_back(Popup::Scene { pic: 0xBA, boxes });
+                let at = self.popups.back().map_or(0, Self::owner_key);
+                self.gone.iter_mut().filter(|g| g.3 == 0).for_each(|g| g.3 = at);
             }
             // sabotage film (rules-15 §5.1), once per year end with 10 %
             SimEvent::Sabotage { saboteur, target, film: true, .. } if [saboteur, target].iter().any(|&&p| self.st.persons[p as usize].human()) => {

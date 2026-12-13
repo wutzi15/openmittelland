@@ -174,7 +174,7 @@ impl Prefs {
 
     /// The sim's house rules from these options.
     pub fn house(&self) -> mad_sim::state::House {
-        mad_sim::state::House { debt_mercy: self.debt_mercy, max_workers: if self.more_workers { 255 } else { 40 } }
+        mad_sim::state::House { debt_mercy: self.debt_mercy, max_workers: if self.more_workers { 255 } else { 40 }, ..Default::default() }
     }
 }
 

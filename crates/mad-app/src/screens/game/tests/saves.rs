@@ -307,3 +307,22 @@ fn real_orig_save_screens() {
         shot_at(&g, &assets, name, at);
     }
 }
+
+/// Closing the window saves slot 5 and CONFIG.DAT; an unreadable save does not end the running game; an inert gem
+/// keeps its window.
+#[test]
+fn real_close_load_inert() {
+    use crate::screens::Screen;
+    let Some(assets) = test_assets() else { return };
+    let mut g = Game::start(&assets, State::new_game(9, 3, &[mad_sim::world::HumanSetup::test(4)]).unwrap());
+    g.on_close(&assets);
+    assert!(assets.user_saves.join("GAME5.DAT").is_file());
+    std::fs::write(assets.user_saves.join("GAME3.DAT"), b"broken").unwrap();
+    g.popups.clear();
+    let mut audio = crate::audio::Audio::new(false);
+    let mut ctx = ctx_for(&assets, &mut audio);
+    assert!(matches!(g.act(Action::Load(3), &mut ctx), Next::Stay));
+    assert!(matches!(g.popups.front(), Some(Popup::Choice { src, .. }) if plain(src).contains("GAME3.DAT")));
+    assert!(matches!(g.act(Action::Inert, &mut ctx), Next::Stay) && g.popups.len() == 1);
+    std::fs::remove_dir_all(&assets.user_saves).ok();
+}

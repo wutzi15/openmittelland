@@ -347,12 +347,10 @@ impl State {
     /// §3 trade shipment of computer person p.
     /// Returns the record's kind (3 = escorted), or None when no branch exists.
     fn npc_shipment(&mut self, p: usize, g: usize) -> Option<u8> {
-        let avg = self.globals.d(ga::AVG_SHIPMENT) as i32;
-        let mut qty = avg * (40 + self.ri(120)) / ((50 * g as i32) / 4 + 50);
-        // the minimum compares the low 16 bits (rules-67 §2)
-        if qty & 0xFFFF < 100 {
-            qty = 100;
-        }
+        // rules-72 §4: unsigned 32-bit divide; the minimum compares the low word, the record stores the low word
+        let avg = self.globals.d(ga::AVG_SHIPMENT);
+        let q32 = avg.wrapping_mul(40 + self.r(120)) / ((50 * g as u32) / 4 + 50);
+        let mut qty = if q32 & 0xFFFF < 100 { 100 } else { q32 as u16 };
         // `property_pick_random(branch, any, any)`: one draw over every branch of every owner (rules-66 §2)
         let branches: Vec<usize> = (0..PROPS).filter(|&i| self.props[i].kind() == KIND_BRANCH).collect();
         if branches.is_empty() {
@@ -364,17 +362,17 @@ impl State {
         // the draw picks the kind (2 plain, 3 escorted); the countdown is always 2 (1619 parity, rec `c1 [03 …]`)
         let kind = 2 + self.r(2) as u8;
         let dest = ((sc as u32 + 1 + self.r(9)) % 10) as usize;
-        let (mut t, mut n) = (KARREN, (qty + 99) / 100);
+        // carts and ships from the stored word; the ship's x3 wraps in 16 bits again (rules-72 §4)
+        let (mut t, mut n) = (KARREN, (qty as u32).div_ceil(100));
         if navigable(sc) && navigable(dest) {
             t = SCHIFF;
-            qty *= 3;
-            n = (qty + 999) / 1000;
+            qty = qty.wrapping_mul(3);
+            n = (qty as u32).div_ceil(1000);
         }
-        let qty = qty.min(u16::MAX as i32);
         if let Some(i) = self.heap.alloc(9, p as u8, src as u8, 2) {
             let r = &mut self.heap.recs[i];
             r[4] = kind;
-            heap::w16(r, 5, qty as u16);
+            heap::w16(r, 5, qty);
             r[7] = g as u8;
             r[8] = n as u8; // truncated to a byte (rules-67 §2)
             r[9] = t as u8;
@@ -384,7 +382,7 @@ impl State {
         if dest != 0 {
             let k = COUNTY[dest] as usize - 10;
             let share = self.globals.b(ga::TOLL_SHARE + k) as i32;
-            let toll = self.castles[k].toll_rate as i32 * qty * value(g) / 100;
+            let toll = self.castles[k].toll_rate as i32 * qty as i32 * value(g) / 100;
             self.castles[k].acc = self.castles[k].acc.wrapping_add(((100 - share) * toll / 100) as u32);
         }
         Some(kind)
@@ -717,5 +715,36 @@ mod tests {
             b.npc_act(p, &mut ev);
         }
         assert!(a == b);
+    }
+
+    /// rules-72 §4: a shipment above 65535 units stores its low word; carts (or ships, from the x3 wrapped again)
+    /// come from the stored word.
+    #[test]
+    fn rules72_s4_quantity_low_word() {
+        let mut checked = 0;
+        for seed in 1..200u32 {
+            let mut st = State::new_world(seed);
+            st.globals.set_d(ga::AVG_SHIPMENT, 100_000);
+            let p = st.computers().next().unwrap();
+            let mut probe = st.clone();
+            let qty = 100_000 * (40 + probe.r(120)) / 50;
+            let n0 = st.heap.all(9, ANY, ANY).len();
+            st.npc_shipment(p, 0);
+            let all = st.heap.all(9, ANY, ANY);
+            assert_eq!(all.len(), n0 + 1);
+            let r = &st.heap.recs[*all.last().unwrap()];
+            if qty & 0xFFFF < 100 {
+                continue;
+            }
+            let (want, n) = if r[9] as usize == KARREN {
+                (qty as u16, (qty as u16 as u32).div_ceil(100))
+            } else {
+                let w = (qty as u16).wrapping_mul(3);
+                (w, (w as u32).div_ceil(1000))
+            };
+            assert_eq!((heap::r16(r, 5), r[8]), (want, n as u8), "seed {seed} qty {qty}");
+            checked += 1;
+        }
+        assert!(checked > 0);
     }
 }

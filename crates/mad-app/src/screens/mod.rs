@@ -34,6 +34,8 @@ pub trait Screen {
     fn update(&mut self, ctx: &mut Ctx, input: &Input, dt_ms: u32) -> Next;
     /// Draws the screen; returns the pointer shape, `None` to hide it.
     fn draw(&self, frame: &mut Frame, assets: &Assets, mouse: (i32, i32)) -> Option<Cursor>;
+    /// The window is being closed: a running game saves as `Spiel beenden` does.
+    fn on_close(&mut self, _assets: &Assets) {}
 }
 
 /// Framed window tiles, `docs/re/formats.md` §7.2: 40x40 tiles `05-11` picked by window and tile

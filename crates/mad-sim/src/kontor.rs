@@ -90,7 +90,7 @@ impl State {
         if c >= CITIES {
             return 0;
         }
-        let bonus = if self.heap.all(42, h as u8, ANY).into_iter().any(|i| self.heap.recs[i][3] < 7) { 2 } else { 0 };
+        let bonus = self.sale_bonus(h);
         let goods: Vec<usize> = match good {
             Some(g) if g < GOODS => vec![g],
             Some(_) => vec![],
@@ -102,17 +102,61 @@ impl State {
             if q == 0 {
                 continue;
             }
-            let rev = q as u32 * (self.cities[c].price(g) as u32 + bonus);
+            let rev = self.market_sale(c, g, q as u32, bonus);
             let left = self.props[b].stock(g) - q;
             self.props[b].set_stock(g, left);
             let s = self.globals.sales(g, c).wrapping_add(rev);
             self.globals.set_sales(g, c, s);
-            let sold = self.cities[c].sold(g) + q as u32;
-            self.cities[c].set_sold(g, sold);
             total += rev as i32;
         }
         self.add_cash(h, total);
         total
+    }
+
+    // ---- house rule `late_sinks`: endowments (ours) ----
+
+    /// Price of an endowment in city c: `population * (10 + wealth) * inflation / 4000`. It grows with the city,
+    /// with the years, and with every endowment (each adds 5 wealth).
+    pub fn endow_cost(&self, c: usize) -> i32 {
+        let city = &self.cities[c];
+        (city.population() as i64 * (10 + city.wealth() as i64) * self.inflation() as i64 / 4000).min(i32::MAX as i64) as i32
+    }
+
+    /// The price human h would pay for an endowment in city c now, or why he cannot make one.
+    pub fn endow_check(&self, h: usize, c: usize) -> Result<i32, &'static str> {
+        if !self.house.late_sinks {
+            return Err("house rule off");
+        }
+        if c >= CITIES || self.branch_at(h, c).is_none() {
+            return Err("no branch there");
+        }
+        if self.cities[c].wealth() >= 99 {
+            return Err("the city wants for nothing");
+        }
+        let cost = self.endow_cost(c);
+        if self.persons[h].cash() < cost {
+            return Err("not enough cash");
+        }
+        Ok(cost)
+    }
+
+    /// `Command::Endow`: the city gains 5 wealth (at most 99), and everybody there, in its county and in the
+    /// principality likes the donor more (+15, +5, +1, as `set_residence` spreads a residence step). Draws nothing.
+    pub fn endow(&mut self, h: usize, c: usize) -> Event {
+        let cost = match self.endow_check(h, c) {
+            Ok(cost) => cost,
+            Err(why) => return Event::Refused(why),
+        };
+        self.pay(h, cost);
+        self.wealth_up(c, 5);
+        for (loc, d) in [(c, 15), (COUNTY[c] as usize, 5), (13, 1)] {
+            for x in 0..PERSONS {
+                if self.persons[x].used() && self.persons[x].loc() as usize == loc {
+                    self.favour_increase(h, x, d);
+                }
+            }
+        }
+        Event::Endowed { city: c as u8, cost }
     }
 
     // ---- §2 residences ----
@@ -368,6 +412,33 @@ impl State {
 mod tests {
     use super::*;
     use crate::world::HumanSetup;
+
+    /// House rule `late_sinks`: an endowment costs population * (10 + wealth) * inflation / 4000, adds 5 wealth and
+    /// favour in the city, draws nothing, and the next one costs more; off, the command is refused.
+    #[test]
+    fn house_endow() {
+        use crate::Command;
+        let mut st = State::new_game(1, 3, &[HumanSetup::test(2)]).unwrap();
+        st.run(&mut crate::Auto);
+        let h = st.current as usize;
+        let before = st.clone();
+        assert_eq!(st.apply(Command::Endow { city: 2 }, &mut crate::Auto), vec![Event::Refused("house rule off")]);
+        assert_eq!(st, before);
+        st.house.late_sinks = true;
+        let cost = st.endow_cost(2);
+        assert_eq!((st.cities[2].population(), st.cities[2].wealth(), cost), (2500, 40, 2500 * 50 * 1204 / 4000));
+        assert_eq!(st.endow_check(h, 3), Err("no branch there"));
+        st.persons[h].set_cash_raw(cost - 1);
+        assert_eq!(st.apply(Command::Endow { city: 2 }, &mut crate::Auto), vec![Event::Refused("not enough cash")]);
+        st.persons[h].set_cash_raw(cost + 7);
+        let x = st.computers().find(|&x| st.persons[x].loc() == 2).unwrap();
+        let (f, rng) = (st.persons[x].favour(h), st.rng);
+        assert_eq!(st.apply(Command::Endow { city: 2 }, &mut crate::Auto), vec![Event::Endowed { city: 2, cost }]);
+        assert_eq!((st.persons[h].cash(), st.cities[2].wealth(), st.rng), (7, 45, rng));
+        assert!(st.persons[x].favour(h) >= f + 7 && st.endow_cost(2) > cost);
+        st.cities[2].set_wealth(99);
+        assert_eq!(st.endow_check(h, 2), Err("the city wants for nothing"));
+    }
 
     /// rules-11 §1: price = rights + 15A + Karren price + population; computer branches do not block.
     #[test]

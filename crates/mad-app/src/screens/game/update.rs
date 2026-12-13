@@ -426,6 +426,10 @@ impl Game {
 }
 
 impl Screen for Game {
+    fn on_close(&mut self, assets: &Assets) {
+        self.save_on_exit(assets);
+    }
+
     fn update(&mut self, ctx: &mut Ctx, input: &Input, dt_ms: u32) -> Next {
         self.release_held();
         ctx.audio.set_volumes(self.cfg.vol[1], self.cfg.vol[0]);

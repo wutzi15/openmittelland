@@ -116,6 +116,10 @@ impl Game {
             self.sel_menu = match self.popups.front() { Some(Popup::Choice { menu, .. }) => *menu, _ => None };
             return Next::Stay;
         }
+        // an inert gem (a menu answered earlier in the same window) does nothing; the window stays while the sim waits
+        if matches!(a, Action::Inert) {
+            return Next::Stay;
+        }
         if matches!(a, Action::WithSel(_, false)) && self.sel.is_none() {
             // the confirm icon without a selection: nothing happens, the list stays (live A/B)
             return Next::Stay;
@@ -158,10 +162,7 @@ impl Game {
             // for the save], then the credits, then the program ends
             Action::Credits => return self.credits(ctx),
             Action::Quit => {
-                if let Err(e) = ctx.assets.write_save(5, &self.st.to_game_dat()) {
-                    eprintln!("autosave: {e}");
-                }
-                self.store_config(ctx.assets);
+                self.save_on_exit(ctx.assets);
                 return self.credits(ctx);
             }
             Action::Branch(b) => {
@@ -396,6 +397,7 @@ impl Game {
                 self.popups.push_front(f.popup(ctx.assets, 120, 400, None));
             }
             Action::Opt(o, m) => {
+                let mut failed = None;
                 match o {
                     Opt::Flag(bit) => {
                         self.cfg.opts ^= bit;
@@ -444,15 +446,18 @@ impl Game {
                         }
                         self.st.house = p.house();
                         if let Err(e) = p.save(&ctx.assets.user_saves) {
-                            eprintln!("prefs: {e}");
+                            failed = Some(e);
                         }
                     }
                 }
                 // the Musik screen saves the config when it is left; the others wait for the next save point (rules-44 §1.1)
                 if m == Menu::Music {
-                    self.store_config(ctx.assets);
+                    failed = failed.or(self.store_config(ctx.assets).err());
                 }
                 self.open(ctx.assets, m);
+                if let Some(e) = failed {
+                    self.popups.push_front(write_failed(ctx.assets, &e));
+                }
             }
             Action::Step(..) | Action::ToggleOrder(..) => unreachable!("handled by click_form"),
             Action::SaveName(k) => {
@@ -462,20 +467,26 @@ impl Game {
             Action::Save(k) => match ctx.assets.write_save(k, &self.st.to_game_dat()) {
                 Ok(p) => {
                     eprintln!("saved {}", p.display());
-                    self.store_config(ctx.assets);
+                    if let Err(e) = self.store_config(ctx.assets) {
+                        self.popups.push_front(write_failed(ctx.assets, &e));
+                        return Next::Stay;
+                    }
                     // "Spielstand gespeichert..." (EXE 0xBDC78)
                     self.popups.push_front(Form::new(&ctx.assets.text(0xBDC78)).popup(ctx.assets, 100, 440, None));
                 }
                 Err(e) => self.info(ctx.assets, &format!("Fehler beim Speichern: {e}")),
             },
-            Action::Load(k) => return Next::Go(menu::load_game(ctx.assets, k, Some(self.st.rng))),
+            Action::Load(k) => match menu::read_save(ctx.assets, &ctx.assets.save_path(k), Some(self.st.rng)) {
+                Ok(g) => return Next::Go(Box::new(g)),
+                Err(e) => self.info(ctx.assets, &e),
+            },
             Action::AnswerPair(a, b) => {
                 if let Some(Pending { cmd, mut answers, .. }) = self.pending.take() {
                     answers.extend([a, b]);
                     self.run_cmd(ctx.assets, cmd, answers);
                 }
             }
-            Action::Select(_) | Action::Inert => {}
+            Action::Select(_) | Action::Inert => unreachable!("returned above"),
             Action::WithSel(acts, _) => {
                 let Some(k) = self.sel.take() else { return Next::Stay };
                 if let Some(a) = acts.get(k as usize).cloned() {

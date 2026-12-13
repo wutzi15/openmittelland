@@ -64,6 +64,10 @@ impl State {
         let o = self.props[p].order(k);
         let base = self.troop_base_type(p).unwrap_or(0x10);
         let owner = self.props[p].owner();
+        // the target byte: a castle or camp 0..6 (location - 14) for attack and transfer, a county 0..2 for a raid
+        if o[2] > if o[0] == base + 3 { 2 } else { 6 } {
+            return false;
+        }
         if o[0] == base + 1 {
             let loc = o[2].saturating_add(14);
             if (0..PROPS).any(|q| self.props[q].loc() == loc && matches!(self.props[q].kind(), KIND_CASTLE | KIND_CAMP) && self.props[q].owner() == owner) {
@@ -171,8 +175,7 @@ impl State {
                 continue;
             };
             let before = self.property_value(x);
-            let mut d = 0i64;
-            match self.props[x].kind() {
+            let d = match self.props[x].kind() {
                 KIND_BRANCH => {
                     if self.props[x].has_residence() {
                         let v = self.props[x].b4() as u32 * (40 + self.r(40)) / 100;
@@ -186,9 +189,10 @@ impl State {
                         let n = self.props[x].trans(k) as u32 * (60 + self.r(30)) / 100;
                         self.props[x].set_trans(k, n as u8);
                     }
-                    d = (before - self.property_value(x)).max(2);
+                    (before - self.property_value(x)).max(2)
                 }
-                KIND_CASTLE | KIND_CAMP => {
+                // castle or camp (`owned` holds no free property)
+                _ => {
                     let a = self.props[x].b4() as u32 * (70 + self.r(26)) / 100;
                     self.props[x].set_b4(a as u8);
                     let b = self.props[x].b3() as u32 * (70 + self.r(26)) / 100;
@@ -196,13 +200,9 @@ impl State {
                     let k = self.r(4) as usize;
                     let n = self.props[x].troops(k) as u32 * (70 + self.r(26)) / 100;
                     self.props[x].set_troops(k, n as u8);
-                    d = before - self.property_value(x);
+                    before - self.property_value(x)
                 }
-                _ => {
-                    let x = (self.standing(s, 10) + self.standing(t, 10) + 100) * 2;
-                    self.pay(t, x);
-                }
-            }
+            };
             // the message (with its rival check) comes before the refund and the retaliation (rules-04b §4b)
             let kind = match self.props[x].kind() { KIND_BRANCH => 0, KIND_CAMP => 1, KIND_CASTLE => 2, _ => 3 };
             let rival = kind == 0 && !self.persons[s].human() && self.persons[t].human() && self.rival_of(t) == Some(s);
@@ -440,7 +440,8 @@ impl State {
                 self.pay(o, (after - before) as i32);
             }
             if kind == KIND_CASTLE && let Some(w) = self.heap.find(3, NOBODY, ANY) && !self.heap.has_key(16, pi as u8) && self.r(100) < 5 {
-                self.heap.alloc(16, o as u8, pi as u8, 1);
+                // rules-07 §3b (3): the sale record gets counter 100, so the same year end's record pass keeps it
+                self.heap.alloc(16, o as u8, pi as u8, 100);
                 let year = self.year as i32 + self.heap.recs[w][3] as i32;
                 ev.push(Event::WorldText { text: 0xC1E60, args: vec![place, WArg::Num(year)] });
             }
@@ -533,5 +534,45 @@ mod tests {
         assert!(st.heap.all(54, h as u8, ANY).is_empty());
         assert_eq!((st.props[camp].troops(0), st.props[camp].troops(3)), (7, 6));
         assert_eq!(st.props[camp].order(0)[7], ST_CONFIRMED);
+    }
+
+    /// rules-07 §3b (3)/(4): a computer castle put up for auction gets a type-16 lot with counter 100, which the
+    /// same year end's computer record pass leaves alone (counter 1 deleted it at once).
+    #[test]
+    fn rules07_s3b_castle_lot_survives_record_pass() {
+        let mut hits = 0;
+        for seed in 1..400u32 {
+            let mut st = State::new_world(seed);
+            st.heap.alloc(3, NOBODY, NONE, 3);
+            let mut ev = vec![];
+            st.computer_castles(&mut crate::Auto, &mut ev);
+            if !ev.iter().any(|e| matches!(e, Event::WorldText { text: 0xC1E60, .. })) {
+                continue;
+            }
+            let lots = st.heap.all(16, ANY, ANY);
+            assert_eq!(lots.iter().map(|&i| st.heap.recs[i][3]).collect::<Vec<_>>(), vec![100; lots.len()]);
+            st.computer_record_pass(&mut crate::Auto, &mut ev);
+            assert_eq!(st.heap.all(16, ANY, ANY).len(), lots.len(), "seed {seed}: the lot is gone before the auction");
+            hits += 1;
+            if hits == 3 {
+                break;
+            }
+        }
+        assert!(hits > 0, "no lot created in 400 worlds");
+    }
+
+    /// A troop order whose target byte names no castle, camp or county is infeasible (byte 2 + 14 overflowed).
+    #[test]
+    fn troop_order_target_bounded() {
+        let mut st = State::new_game(5, 3, &[crate::world::HumanSetup::test(6)]).unwrap();
+        st.run(&mut crate::Auto);
+        let h = st.current as usize;
+        let c = (0..PROPS).find(|&p| st.props[p].kind() == KIND_CASTLE).unwrap();
+        st.props[c].set_owner(h as u8);
+        st.props[c].set_troops(0, 5);
+        for (kind, target, ok) in [(0x11, 250, false), (0x12, 7, false), (0x13, 3, false), (0x12, 6, true), (0x13, 2, true)] {
+            st.props[c].set_order(0, [kind, 0, target, 1, 0, 0, 0, 0]);
+            assert_eq!(st.troop_feasible(c, 0), ok, "kind {kind:#x} target {target}");
+        }
     }
 }

@@ -122,6 +122,14 @@ const SPOTS: [SpotDef; 8] = [
 ];
 const KIRCHENEINTRITT: u32 = 0xC0230;
 
+/// Ours: an info window for a save, CONFIG.DAT or prefs.txt that could not be written.
+fn write_failed(assets: &Assets, e: &std::io::Error) -> Popup {
+    eprintln!("write: {e}");
+    let mut f = Form::new(b"$C");
+    f.txt(assets.prefs.borrow().tr(&format!("Fehler beim Speichern: {e}"), &format!("Could not save: {e}")));
+    f.popup(assets, 100, 440, None)
+}
+
 fn hit([x, y, w, h]: [i32; 4], (mx, my): (i32, i32)) -> bool {
     mx >= x && mx < x + w && my >= y && my < y + h
 }
@@ -620,6 +628,14 @@ pub struct Game {
     apply_rivals: Vec<(u8, u8)>,
     /// Persons as they were before the committed command (set while its events are reported).
     before: Option<Vec<Person>>,
+    /// The player whose turn the committed command ended (set while its events are reported).
+    turn_of: Option<usize>,
+    /// (popup key, player): turn-end windows (bill, report) of a player whose turn is over; their banner and cash
+    /// stay that player's until they close (hot seat, bankruptcy)
+    owned: Vec<(usize, usize)>,
+    /// A bankrupt player (person, as before, first name, dungeon scene key): the slot is cleared before the report is
+    /// drawn, so the bill, the seizure lines and the scene name him from this.
+    gone: Vec<(usize, Person, String, usize)>,
     /// A person shown as before an election or dismissal until its scene has left the screen: (person, as before,
     /// the scene). Without it the banner and the candidate lines would show the result before the vote.
     held: Vec<(usize, Person, Held)>,
@@ -875,6 +891,9 @@ impl Game {
             apply_rivals: vec![],
             before: None,
             held: vec![],
+            turn_of: None,
+            owned: vec![],
+            gone: vec![],
             scroll: ReportScroll::default(),
             turn_end: TurnEnd::default(),
             timers: Timers::default(),
@@ -945,13 +964,13 @@ impl Game {
                     self.report_year = Some(y0);
                 }
                 // the turn-end windows already shown before a question (`Choices::show`) are not shown again
-                self.turn_end.pending_cash = None;
                 let n = std::mem::take(&mut self.turn_end.early_shown).min(ev.len());
                 self.turn_end.early_title = None;
                 ev.drain(..n);
+                self.turn_of = (old.current < NOBODY).then_some(old.current as usize);
                 self.before = Some(old.persons);
                 self.report(assets, ev, ch.log);
-                self.before = None;
+                (self.before, self.turn_of, self.turn_end.pending_cash) = (None, None, None);
                 self.church = 0;
             }
             Err(e) => match e.downcast::<NeedAnswer>() {
@@ -1131,7 +1150,10 @@ impl Game {
         let mut lines: Vec<String> = vec![];
         if let Some((debt, last)) = self.st.debt_outlook(h) {
             lines.push(pr.tr(&format!("Am Jahresende droht eine Pfändung: die Kasse liegt {} Taler unter dem erlaubten Minus.", dotted(debt)), &format!("A seizure threatens at the year's end: the cash is {} Taler below the allowed overdraft.", dotted(debt))).to_string());
-            if last {
+            // ours (`prefs.debt_mercy`): the last branch is never seized, the creditors' jury judges instead
+            if last && self.st.house.debt_mercy {
+                lines.push(pr.tr("Die letzte Niederlassung bleibt Euch; es urteilen dann die Geschworenen.", "Your last branch stays yours; the jury judges instead.").to_string());
+            } else if last {
                 lines.push(pr.tr("Dabei kann Eure letzte Niederlassung verloren gehen!", "Your last branch may be taken!").to_string());
             }
         }
@@ -1151,14 +1173,19 @@ impl Game {
     }
 
     /// Writes the options back into CONFIG.DAT (`0x421A0`, rules-44 §1): option dword, text speed, volumes, film size.
-    fn store_config(&self, assets: &Assets) {
+    fn store_config(&self, assets: &Assets) -> std::io::Result<()> {
         let (opts, speed, vol, film) = (self.cfg.opts, self.cfg.text_speed, self.cfg.vol, self.cfg.black_box as u8);
-        if let Err(e) = assets.write_config(|raw| {
+        assets.write_config(|raw| {
             raw[0x17D..0x181].copy_from_slice(&opts.to_le_bytes());
             raw[0xF3] = speed;
             (raw[0x194], raw[0x195], raw[0x278], raw[0x273]) = (vol[0], vol[1], vol[2], film);
-        }) {
-            eprintln!("config: {e}");
+        })
+    }
+
+    /// Ours: the slot-5 autosave and CONFIG.DAT, as `Spiel beenden` and closing the window leave the game.
+    fn save_on_exit(&self, assets: &Assets) {
+        if let Err(e) = assets.write_save(5, &self.st.to_game_dat()).map(drop).and_then(|()| self.store_config(assets)) {
+            eprintln!("autosave: {e}");
         }
     }
 
@@ -1272,6 +1299,9 @@ impl Game {
 
     /// First name: the player's typed name, or the EXE table entry of a computer person.
     fn first_name(&self, p: usize) -> String {
+        if let Some(g) = self.gone.iter().find(|g| g.0 == p) {
+            return g.2.clone();
+        }
         let pr = &self.st.persons[p];
         if pr.human() {
             self.st.name_str(pr.name() as usize)
@@ -1319,6 +1349,21 @@ impl Game {
             Popup::Chronicle(src) => src.as_ptr() as usize,
             _ => 0,
         }
+    }
+
+    /// Identity of a bill, report or scene popup (its buffer), for `owned` and `gone`.
+    fn owner_key(p: &Popup) -> usize {
+        match p {
+            Popup::Bill(src, _) => src.as_ptr() as usize,
+            Popup::Scene { boxes, .. } => boxes.as_ptr() as usize,
+            _ => Self::report_key(p),
+        }
+    }
+
+    /// The player the banner and the cash show: the owner of a finished turn's window in front, else the current one.
+    fn banner_person(&self) -> Option<usize> {
+        let k = self.popups.front().map_or(0, Self::owner_key);
+        self.owned.iter().find(|o| k != 0 && o.0 == k).map(|o| o.1).or_else(|| self.me())
     }
 
     /// Scroll offset of report `p` (0 before its state exists).
@@ -1395,7 +1440,7 @@ impl Game {
 
     /// A person as the screen shows it now (`held`), else as the state has it.
     fn shown(&self, p: usize) -> &Person {
-        self.held.iter().find(|h| h.0 == p).map_or(&self.st.persons[p], |h| &h.1)
+        self.held.iter().find(|h| h.0 == p).map(|h| &h.1).or_else(|| self.gone.iter().find(|g| g.0 == p).map(|g| &g.1)).unwrap_or(&self.st.persons[p])
     }
 
     fn rank(&self, p: usize) -> String {
