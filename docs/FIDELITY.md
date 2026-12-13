@@ -417,6 +417,13 @@ RE questions:
 3. Residence lot sale: confirm the seller side calls `0x520A0` with "no residence" and the winner side does not (or with which argument).
 4. The plaintiff's cash in a computer-vs-human trial started from revenge (1707: 1 332 Taler, 1856: 1 390 Taler more in ours).
 
+### Re-run 2026-12c (artifacts `longrun/ab-2026-12c/`)
+Same 315 pairs and method (`yearend_parity batch`, k < 20 000; `runpairs-par.sh` runs the pairs in parallel, `classify.py` → `cls.txt`), build `ad13cc6` with `rules-75` built: the record pass's shared person iterator (§1), the revenge `[ebp-0x30]` clobber and row 14 → 15 fall-through (§1.5), the auction tick draws and lot money to the property's owner (§2), the winner-side `set_residence` (§3), the computer side's witness money (§4).
+- **Prisoner years: 113 of 114 byte-identical** (was 99). No year that was identical before changed. The 15 newly identical ones are the record-pass years 1633, 1653, 1655, 1659, 1707, 1719, 1729, 1829, 1856 and the auction years 1611, 1641, 1673, 1788, 1837, plus 1617 (batch hit now).
+- **Anchored** (`anchored-diff.txt`, `MAD_RESEED` from `ab-2026-12b/anchored.txt`): all 17 anchored years at **0** bytes, among them 1617, 1621 and 1842 (and 1619 in the batch).
+- **Left: 1701** (auction year, no anchor: `anchor 8 40` finds no state from the skill gains), best batch run 2 030 bytes. Not analysed.
+- **Turn years**: none byte-identical, as before (the settlement's unknown harness draws, see 2026-12). 79 stay big, 43 small, 60 without a hit; 12 earlier misses now have a hit and 4 more are small. None got worse in class.
+
 ### Screens on late and early saves (pixel diff, fuzz 12 %)
 Long-run autosave 1851 (auto-304: populations in the millions, prices and Lager costs above two million Taler, human −45 202 Taler):
 - Erträge book 1 433 px (cursor frame), Kontor 0, Spielstand 266 (the cached net worth /100 "7.563", same), Schreibstube 10, Hinterzimmer 0, Handel 167, Kirche 0, Söldner & Räuber map 0, Löhne 0.
