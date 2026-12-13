@@ -224,226 +224,8 @@ impl Game {
 
     pub(super) fn draw_screen(&self, frame: &mut Frame, assets: &Assets, mouse: (i32, i32)) -> Option<Cursor> {
         frame.begin(assets);
-        match self.popups.front() {
-            Some(Popup::Battle(v)) => return v.draw(frame, assets, mouse),
-            Some(Popup::Film(f)) => return f.draw(frame, assets, mouse),
-            Some(Popup::NextPlayer(src)) => {
-                frame.blit(&assets.icon(NEXT_PLAYER_BG)[0], 0, 0);
-                text::draw(frame, &assets.font, &text::layout(&assets.font, src, &[], &[], 640, &[]), 0, 0);
-                return Some(Cursor::Arrow);
-            }
-            Some(p @ Popup::Choice { menu: Some(Menu::Naming(_)), .. }) => {
-                frame.blit(&assets.icon(0xCE)[0], 0, 0);
-                // the name being typed is the focused field, drawn highlighted with its caret (rules-42 §3)
-                p.window(assets, &[0]).unwrap().draw_text(frame, assets);
-                return Some(Cursor::Arrow);
-            }
-            Some(p @ Popup::Choice { items, acts, .. }) if self.is_scene(p) => {
-                frame.blit(&assets.icon(KUPPLERIN_BG)[0], 0, 0);
-                let hover: Vec<usize> = p.window(assets, &[]).unwrap().item_at(mouse).filter(|_| !self.hover.off).into_iter().collect();
-                let w = p.window(assets, &hover).unwrap();
-                w.draw_text(frame, assets);
-                for k in 0..items.len() {
-                    let it = w.item_rect(k);
-                    let x = if it.w < 20 { it.x } else { it.x - 21 };
-                    frame.blit(&assets.icon(0x73)[0], x, it.y);
-                }
-                return Some(Self::form_cursor(&w, acts, mouse));
-            }
-            Some(Popup::Choice { menu: Some(Menu::Question), .. }) if matches!(self.pending.as_ref().map(|q| &q.ask), Some(Ask::AuctionCatalog { .. })) => {
-                if let Some(Ask::AuctionCatalog { n, kind, pic, seller, a, b, c, d, price }) = self.pending.as_ref().map(|q| q.ask.clone()) {
-                    self.draw_catalogue(frame, assets, n, kind, pic, seller, [a, b, c, d], price);
-                }
-                return Some(Cursor::Arrow);
-            }
-            Some(p @ Popup::Choice { menu: Some(Menu::Question), acts, .. })
-                if matches!(self.pending.as_ref().map(|q| &q.ask), Some(Ask::JuryBribe { .. } | Ask::BlackmailCanon { .. } | Ask::CanonVeto { .. } | Ask::Vows { .. } | Ask::WeddingFeast { .. } | Ask::JudgeVote { .. } | Ask::Sentence { .. } | Ask::ContinueAfterMission { .. })) =>
-            {
-                // caption menus on a picture, frameless gold text, ICON73 bullets: the creditors' jury on the county castle
-                // (rules-15 §6.1), the wedding questions on the altar and the banquet (§7.1), the human judge's vote and
-                // sentence on the court room (rules-18 §9, §10; its figures are not drawn here), "Wollt Ihr
-                // weiterspielen?" on the lute picture with plain text items (rules-39 §8)
-                let ask = self.pending.as_ref().map(|q| &q.ask);
-                let pic = match ask {
-                    Some(Ask::JuryBribe { county, .. }) => 0x193 + *county as u16,
-                    Some(Ask::WeddingFeast { .. }) => 0xFF,
-                    Some(Ask::ContinueAfterMission { .. }) => 0xBB,
-                    Some(Ask::JudgeVote { .. } | Ask::Sentence { .. }) => 0xC6,
-                    _ => 0xBE,
-                };
-                frame.blit(&assets.icon(pic)[0], 0, 0);
-                let hover: Vec<usize> = p.window(assets, &[]).unwrap().item_at(mouse).filter(|_| !self.hover.off).into_iter().collect();
-                let w = p.window(assets, &hover).unwrap();
-                w.draw_text(frame, assets);
-                let gems = match ask {
-                    Some(Ask::JuryBribe { .. }) => 1,
-                    Some(Ask::ContinueAfterMission { .. }) => 0,
-                    _ => acts.len(),
-                };
-                for k in 0..gems {
-                    let it = w.item_rect(k);
-                    // the sentence's cycling item is a text item, no gem
-                    if it.w < 20 {
-                        frame.blit(&assets.icon(0x73)[0], it.x, it.y);
-                    }
-                }
-                return Some(Self::form_cursor(&w, acts, mouse));
-            }
-            Some(p @ Popup::Choice { menu: Some(Menu::Question), .. }) if matches!(self.pending.as_ref().map(|q| &q.ask), Some(Ask::AuctionRefused { .. })) => {
-                // a refused bid: the hall with the auctioneer at rest, the message box over it
-                frame.blit(&assets.icon(0xD2)[0], 0, 0);
-                frame.blit_clip(&assets.icon(0xD5)[0], 0, 0, false, false, [196, 28, 413, 192]);
-                p.window(assets, &[]).unwrap().draw_over(frame, assets, |_| {});
-                return Some(Cursor::Arrow);
-            }
-            Some(p @ Popup::Choice { menu: Some(Menu::Question), .. }) if matches!(self.pending.as_ref().map(|q| &q.ask), Some(Ask::AuctionTick { .. } | Ask::AttendAuction { .. } | Ask::AuctionLine { .. })) => {
-                // auction hall (rules-15 §1): the room with the auctioneer, the lot picture, the text area at the bottom
-                let (bank, lot) = match self.pending.as_ref().map(|q| &q.ask) {
-                    Some(Ask::AuctionTick { high, pic, .. }) => (Some(0xD5 + high.map_or(0, |h| h as u16 % 4)), Some(*pic)),
-                    Some(Ask::AuctionLine { step: 1..=3, pic, winner, .. }) => (Some(0xD5 + *winner as u16 % 4), Some(*pic)),
-                    _ => (None, None),
-                };
-                frame.blit(&assets.icon(if bank.is_some() { 0xD2 } else { 0xC1 })[0], 0, 0);
-                if let Some(bank) = bank {
-                    // the auctioneer: frame 0 of his bank is a patch at (196, 28); the sim's strip (rules-25 §1) is composited
-                    // cumulatively over it, the segments new since the last tick at 55 ms (one BIOS tick) a frame
-                    let clip = [196, 28, 413, 192];
-                    frame.blit_clip(&assets.icon(bank)[0], 0, 0, false, false, clip);
-                    if let Some(Ask::AuctionTick { strip, fresh, .. }) = self.pending.as_ref().map(|q| &q.ask) {
-                        let mut budget = self.timers.ask as usize / 55;
-                        for (n, &(sb, a, b)) in strip.iter().enumerate() {
-                            let bank = assets.icon(sb);
-                            for k in a..b {
-                                if n >= *fresh as usize {
-                                    if budget == 0 {
-                                        break;
-                                    }
-                                    budget -= 1;
-                                }
-                                frame.blit_clip(bank.get(k as usize).unwrap_or(&bank[0]), 0, 0, false, false, clip);
-                            }
-                        }
-                    }
-                }
-                if let Some(pic) = lot {
-                    let (x, y) = if (0x160..=0x169).contains(&pic) || (0x16A..=0x16C).contains(&pic) { (437, 56) } else { (445, 44) };
-                    frame.blit(&assets.icon(pic)[0], x, y);
-                }
-                let hover: Vec<usize> = p.window(assets, &[]).unwrap().item_at(mouse).filter(|_| !self.hover.off).into_iter().collect();
-                let w = p.window(assets, &hover).unwrap();
-                if matches!(self.pending.as_ref().map(|q| &q.ask), Some(Ask::AttendAuction { .. })) {
-                    // the attendance question is a parchment window (120, 240 − h/2, 400, h, 0x8810), rules-12 §3.5
-                    // (playtest report: dark text straight on the picture)
-                    w.draw(frame, assets);
-                } else {
-                    w.draw_text(frame, assets); // gold text straight on the hall, no parchment (live run 2026-11-10)
-                }
-                if let Popup::Choice { acts, .. } = p {
-                    return Some(Self::form_cursor(&w, acts, mouse));
-                }
-                return Some(Cursor::Arrow);
-            }
-            Some(Popup::Court { pic, .. }) if self.reveal.as_ref().is_some_and(|(rp, _)| rp == pic) => {
-                let mut full = Frame::new(assets.palette);
-                full.blit(&assets.icon(*pic)[0], 0, 0);
-                frame.fill_rgb([0, 0, 640, 480], [0, 0, 0]);
-                self.reveal.as_ref().unwrap().1.draw(frame, &full);
-                return Some(Cursor::Arrow);
-            }
-            Some(p @ Popup::Court { pic, figures, anim, .. }) => {
-                frame.blit(&assets.icon(*pic)[0], 0, 0);
-                let per = Self::frame_ms(*pic, *anim);
-                let step = anim.map_or(0, |(a, b)| (a + (self.timers.court / per) as usize).min(b));
-                for &(icon, x, y) in figures {
-                    let bank = assets.icon(icon);
-                    // bank frames after 0 are deltas over the figure's full frame 0 (their opaque parts are small), played in
-                    // sequence from the segment's first frame; the court figures rest while a head talks (rules-18 §6)
-                    frame.blit(&bank[0], x, y);
-                    let moving = !((0xE5..=0xF0).contains(&icon) && figures.iter().any(|f| (0x18E..=0x195).contains(&f.0)));
-                    if let (true, Some((from, _))) = (moving, *anim) {
-                        for k in from.max(1)..=step {
-                            if let Some(img) = bank.get(k) {
-                                frame.blit(img, x, y);
-                            }
-                        }
-                    }
-                }
-                p.window(assets, &[]).unwrap().draw_text(frame, assets);
-                if assets.prefs.borrow().skip_trial && self.skippable(p) {
-                    Self::draw_hint(frame, assets, assets.prefs.borrow().tr("Leertaste: überspringen", "Space: skip"));
-                }
-                return Some(Cursor::Arrow);
-            }
-            Some(Popup::Scene { pic, .. }) if self.reveal.as_ref().is_some_and(|(rp, _)| rp == pic) => {
-                let mut full = Frame::new(assets.palette);
-                full.blit(&assets.icon(*pic)[0], 0, 0);
-                frame.fill_rgb([0, 0, 640, 480], [0, 0, 0]);
-                self.reveal.as_ref().unwrap().1.draw(frame, &full);
-                return Some(Cursor::Arrow);
-            }
-            Some(p @ Popup::Election(el)) => {
-                el.draw(frame, assets, self.timers.scene.ms / 10, mouse);
-                if assets.prefs.borrow().skip_trial && self.skippable(p) {
-                    Self::draw_hint(frame, assets, assets.prefs.borrow().tr("Leertaste: überspringen", "Space: skip"));
-                }
-                return Some(Cursor::Arrow);
-            }
-            Some(p @ Popup::Scene { pic, .. }) => {
-                frame.blit(&assets.icon(*pic)[0], 0, 0);
-                p.window(assets, &[]).unwrap().draw_text(frame, assets);
-                if assets.prefs.borrow().skip_trial && self.skippable(p) {
-                    Self::draw_hint(frame, assets, assets.prefs.borrow().tr("Leertaste: überspringen", "Space: skip"));
-                }
-                return Some(Cursor::Arrow);
-            }
-            Some(p @ Popup::Bill(..)) => {
-                frame.blit(&assets.icon(0xB7)[0], 0, 0);
-                self.draw_banner(frame, assets, &assets.text(0xBB3B0), true);
-                p.window(assets, &[]).unwrap().draw_over(frame, assets, |_| {});
-                return Some(Cursor::Arrow);
-            }
-            Some(p @ Popup::Will(_)) => {
-                frame.blit(&assets.icon(0xC8)[0], 0, 0);
-                p.window(assets, &[]).unwrap().draw_over(frame, assets, |_| {});
-                return Some(Cursor::Arrow);
-            }
-            Some(p @ Popup::Award(_)) => {
-                frame.blit(&assets.icon(0xB7)[0], 0, 0);
-                p.window(assets, &[]).unwrap().draw_over(frame, assets, |f| f.blit(&assets.icon(0xCB)[0], 80 + 26, 20 + 360));
-                return Some(Cursor::Arrow);
-            }
-            Some(p @ (Popup::YearReport(_) | Popup::Chronicle(_))) => {
-                frame.blit(&assets.icon(0xB8)[0], 0, 0);
-                // banner of player 0xFF (formats §9.1): the title alone, no gold display or name
-                frame.blit(&assets.icon(BANNER)[0], 1, 0);
-                let title = [b"$t$|$H$Z$CEreignisse in Mittelland, A.D. ".as_slice(), &t(&self.shown_year().to_string())].concat();
-                text::draw(frame, &assets.font, &text::layout(&assets.font, &title, &[], &[], 640, &[]), 0, 0);
-                p.window(assets, &[]).unwrap().with_text_dy(-self.scroll_of(p)).draw_over(frame, assets, |_| {});
-                return Some(Cursor::Arrow);
-            }
-            Some(p @ Popup::Report(lines)) => {
-                // turn-end report (rules-12 §2): wooden desk ICONB7, banner "Ereignisse", text window at (30, 110, 520, 290)
-                frame.blit(&assets.icon(0xB7)[0], 0, 0);
-                self.draw_banner(frame, assets, &assets.text(0xBB3B0), true);
-                let w = p.window(assets, &[]).unwrap().with_text_dy(-self.scroll_of(p));
-                w.draw_over(frame, assets, |_| {});
-                // the gift menu's choices keep their gems (rules-63 §2; playtest report), the chosen one lit (live A/B)
-                let [_, y, _, h] = REPORT_BOX;
-                let lit = report_lit(lines);
-                for k in 0..w.laid.items.len() {
-                    let it = w.item_rect(k);
-                    if it.y >= y && it.y + 16 <= y + h {
-                        frame.blit(&assets.icon(if lit.contains(&k) { 0x74 } else { 0x73 })[0], it.x, it.y);
-                    }
-                }
-                return Some(Cursor::Arrow);
-            }
-            Some(Popup::Map(_)) => {}
-            Some(Popup::Ertraege { prod, exports, given }) => {
-                self.draw_ertraege(frame, assets, prod, *exports, *given);
-                return Some(Cursor::Arrow);
-            }
-            _ => {}
+        if let Some(c) = self.draw_full_popup(frame, assets, mouse) {
+            return c;
         }
         let mut cursor = Cursor::Arrow;
         let free = self.popups.is_empty();
@@ -735,5 +517,232 @@ impl Game {
             }
         }
         Some(cursor)
+    }
+
+    /// A popup that fills the screen drawn alone (battle, film, scenes, reports, the Erträge); `None` for a
+    /// window over the Kontor, a room or a branch screen.
+    fn draw_full_popup(&self, frame: &mut Frame, assets: &Assets, mouse: (i32, i32)) -> Option<Option<Cursor>> {
+        match self.popups.front() {
+            Some(Popup::Battle(v)) => return Some(v.draw(frame, assets, mouse)),
+            Some(Popup::Film(f)) => return Some(f.draw(frame, assets, mouse)),
+            Some(Popup::NextPlayer(src)) => {
+                frame.blit(&assets.icon(NEXT_PLAYER_BG)[0], 0, 0);
+                text::draw(frame, &assets.font, &text::layout(&assets.font, src, &[], &[], 640, &[]), 0, 0);
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(p @ Popup::Choice { menu: Some(Menu::Naming(_)), .. }) => {
+                frame.blit(&assets.icon(0xCE)[0], 0, 0);
+                // the name being typed is the focused field, drawn highlighted with its caret (rules-42 §3)
+                p.window(assets, &[0]).unwrap().draw_text(frame, assets);
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(p @ Popup::Choice { items, acts, .. }) if self.is_scene(p) => {
+                frame.blit(&assets.icon(KUPPLERIN_BG)[0], 0, 0);
+                let hover: Vec<usize> = p.window(assets, &[]).unwrap().item_at(mouse).filter(|_| !self.hover.off).into_iter().collect();
+                let w = p.window(assets, &hover).unwrap();
+                w.draw_text(frame, assets);
+                for k in 0..items.len() {
+                    let it = w.item_rect(k);
+                    let x = if it.w < 20 { it.x } else { it.x - 21 };
+                    frame.blit(&assets.icon(0x73)[0], x, it.y);
+                }
+                return Some(Some(Self::form_cursor(&w, acts, mouse)));
+            }
+            Some(Popup::Choice { menu: Some(Menu::Question), .. }) if matches!(self.pending.as_ref().map(|q| &q.ask), Some(Ask::AuctionCatalog { .. })) => {
+                if let Some(Ask::AuctionCatalog { n, kind, pic, seller, a, b, c, d, price }) = self.pending.as_ref().map(|q| q.ask.clone()) {
+                    self.draw_catalogue(frame, assets, n, kind, pic, seller, [a, b, c, d], price);
+                }
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(p @ Popup::Choice { menu: Some(Menu::Question), acts, .. })
+                if matches!(self.pending.as_ref().map(|q| &q.ask), Some(Ask::JuryBribe { .. } | Ask::BlackmailCanon { .. } | Ask::CanonVeto { .. } | Ask::Vows { .. } | Ask::WeddingFeast { .. } | Ask::JudgeVote { .. } | Ask::Sentence { .. } | Ask::ContinueAfterMission { .. })) =>
+            {
+                // caption menus on a picture, frameless gold text, ICON73 bullets: the creditors' jury on the county castle
+                // (rules-15 §6.1), the wedding questions on the altar and the banquet (§7.1), the human judge's vote and
+                // sentence on the court room (rules-18 §9, §10; its figures are not drawn here), "Wollt Ihr
+                // weiterspielen?" on the lute picture with plain text items (rules-39 §8)
+                let ask = self.pending.as_ref().map(|q| &q.ask);
+                let pic = match ask {
+                    Some(Ask::JuryBribe { county, .. }) => 0x193 + *county as u16,
+                    Some(Ask::WeddingFeast { .. }) => 0xFF,
+                    Some(Ask::ContinueAfterMission { .. }) => 0xBB,
+                    Some(Ask::JudgeVote { .. } | Ask::Sentence { .. }) => 0xC6,
+                    _ => 0xBE,
+                };
+                frame.blit(&assets.icon(pic)[0], 0, 0);
+                let hover: Vec<usize> = p.window(assets, &[]).unwrap().item_at(mouse).filter(|_| !self.hover.off).into_iter().collect();
+                let w = p.window(assets, &hover).unwrap();
+                w.draw_text(frame, assets);
+                let gems = match ask {
+                    Some(Ask::JuryBribe { .. }) => 1,
+                    Some(Ask::ContinueAfterMission { .. }) => 0,
+                    _ => acts.len(),
+                };
+                for k in 0..gems {
+                    let it = w.item_rect(k);
+                    // the sentence's cycling item is a text item, no gem
+                    if it.w < 20 {
+                        frame.blit(&assets.icon(0x73)[0], it.x, it.y);
+                    }
+                }
+                return Some(Some(Self::form_cursor(&w, acts, mouse)));
+            }
+            Some(p @ Popup::Choice { menu: Some(Menu::Question), .. }) if matches!(self.pending.as_ref().map(|q| &q.ask), Some(Ask::AuctionRefused { .. })) => {
+                // a refused bid: the hall with the auctioneer at rest, the message box over it
+                frame.blit(&assets.icon(0xD2)[0], 0, 0);
+                frame.blit_clip(&assets.icon(0xD5)[0], 0, 0, false, false, [196, 28, 413, 192]);
+                p.window(assets, &[]).unwrap().draw_over(frame, assets, |_| {});
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(p @ Popup::Choice { menu: Some(Menu::Question), .. }) if matches!(self.pending.as_ref().map(|q| &q.ask), Some(Ask::AuctionTick { .. } | Ask::AttendAuction { .. } | Ask::AuctionLine { .. })) => {
+                // auction hall (rules-15 §1): the room with the auctioneer, the lot picture, the text area at the bottom
+                let (bank, lot) = match self.pending.as_ref().map(|q| &q.ask) {
+                    Some(Ask::AuctionTick { high, pic, .. }) => (Some(0xD5 + high.map_or(0, |h| h as u16 % 4)), Some(*pic)),
+                    Some(Ask::AuctionLine { step: 1..=3, pic, winner, .. }) => (Some(0xD5 + *winner as u16 % 4), Some(*pic)),
+                    _ => (None, None),
+                };
+                frame.blit(&assets.icon(if bank.is_some() { 0xD2 } else { 0xC1 })[0], 0, 0);
+                if let Some(bank) = bank {
+                    // the auctioneer: frame 0 of his bank is a patch at (196, 28); the sim's strip (rules-25 §1) is composited
+                    // cumulatively over it, the segments new since the last tick at 55 ms (one BIOS tick) a frame
+                    let clip = [196, 28, 413, 192];
+                    frame.blit_clip(&assets.icon(bank)[0], 0, 0, false, false, clip);
+                    if let Some(Ask::AuctionTick { strip, fresh, .. }) = self.pending.as_ref().map(|q| &q.ask) {
+                        let mut budget = self.timers.ask as usize / 55;
+                        for (n, &(sb, a, b)) in strip.iter().enumerate() {
+                            let bank = assets.icon(sb);
+                            for k in a..b {
+                                if n >= *fresh as usize {
+                                    if budget == 0 {
+                                        break;
+                                    }
+                                    budget -= 1;
+                                }
+                                frame.blit_clip(bank.get(k as usize).unwrap_or(&bank[0]), 0, 0, false, false, clip);
+                            }
+                        }
+                    }
+                }
+                if let Some(pic) = lot {
+                    let (x, y) = if (0x160..=0x169).contains(&pic) || (0x16A..=0x16C).contains(&pic) { (437, 56) } else { (445, 44) };
+                    frame.blit(&assets.icon(pic)[0], x, y);
+                }
+                let hover: Vec<usize> = p.window(assets, &[]).unwrap().item_at(mouse).filter(|_| !self.hover.off).into_iter().collect();
+                let w = p.window(assets, &hover).unwrap();
+                if matches!(self.pending.as_ref().map(|q| &q.ask), Some(Ask::AttendAuction { .. })) {
+                    // the attendance question is a parchment window (120, 240 − h/2, 400, h, 0x8810), rules-12 §3.5
+                    // (playtest report: dark text straight on the picture)
+                    w.draw(frame, assets);
+                } else {
+                    w.draw_text(frame, assets); // gold text straight on the hall, no parchment (live run 2026-11-10)
+                }
+                if let Popup::Choice { acts, .. } = p {
+                    return Some(Some(Self::form_cursor(&w, acts, mouse)));
+                }
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(Popup::Court { pic, .. }) if self.reveal.as_ref().is_some_and(|(rp, _)| rp == pic) => {
+                let mut full = Frame::new(assets.palette);
+                full.blit(&assets.icon(*pic)[0], 0, 0);
+                frame.fill_rgb([0, 0, 640, 480], [0, 0, 0]);
+                self.reveal.as_ref().unwrap().1.draw(frame, &full);
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(p @ Popup::Court { pic, figures, anim, .. }) => {
+                frame.blit(&assets.icon(*pic)[0], 0, 0);
+                let per = Self::frame_ms(*pic, *anim);
+                let step = anim.map_or(0, |(a, b)| (a + (self.timers.court / per) as usize).min(b));
+                for &(icon, x, y) in figures {
+                    let bank = assets.icon(icon);
+                    // bank frames after 0 are deltas over the figure's full frame 0 (their opaque parts are small), played in
+                    // sequence from the segment's first frame; the court figures rest while a head talks (rules-18 §6)
+                    frame.blit(&bank[0], x, y);
+                    let moving = !((0xE5..=0xF0).contains(&icon) && figures.iter().any(|f| (0x18E..=0x195).contains(&f.0)));
+                    if let (true, Some((from, _))) = (moving, *anim) {
+                        for k in from.max(1)..=step {
+                            if let Some(img) = bank.get(k) {
+                                frame.blit(img, x, y);
+                            }
+                        }
+                    }
+                }
+                p.window(assets, &[]).unwrap().draw_text(frame, assets);
+                if assets.prefs.borrow().skip_trial && self.skippable(p) {
+                    Self::draw_hint(frame, assets, assets.prefs.borrow().tr("Leertaste: überspringen", "Space: skip"));
+                }
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(Popup::Scene { pic, .. }) if self.reveal.as_ref().is_some_and(|(rp, _)| rp == pic) => {
+                let mut full = Frame::new(assets.palette);
+                full.blit(&assets.icon(*pic)[0], 0, 0);
+                frame.fill_rgb([0, 0, 640, 480], [0, 0, 0]);
+                self.reveal.as_ref().unwrap().1.draw(frame, &full);
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(p @ Popup::Election(el)) => {
+                el.draw(frame, assets, self.timers.scene.ms / 10, mouse);
+                if assets.prefs.borrow().skip_trial && self.skippable(p) {
+                    Self::draw_hint(frame, assets, assets.prefs.borrow().tr("Leertaste: überspringen", "Space: skip"));
+                }
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(p @ Popup::Scene { pic, .. }) => {
+                frame.blit(&assets.icon(*pic)[0], 0, 0);
+                p.window(assets, &[]).unwrap().draw_text(frame, assets);
+                if assets.prefs.borrow().skip_trial && self.skippable(p) {
+                    Self::draw_hint(frame, assets, assets.prefs.borrow().tr("Leertaste: überspringen", "Space: skip"));
+                }
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(p @ Popup::Bill(..)) => {
+                frame.blit(&assets.icon(0xB7)[0], 0, 0);
+                self.draw_banner(frame, assets, &assets.text(0xBB3B0), true);
+                p.window(assets, &[]).unwrap().draw_over(frame, assets, |_| {});
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(p @ Popup::Will(_)) => {
+                frame.blit(&assets.icon(0xC8)[0], 0, 0);
+                p.window(assets, &[]).unwrap().draw_over(frame, assets, |_| {});
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(p @ Popup::Award(_)) => {
+                frame.blit(&assets.icon(0xB7)[0], 0, 0);
+                p.window(assets, &[]).unwrap().draw_over(frame, assets, |f| f.blit(&assets.icon(0xCB)[0], 80 + 26, 20 + 360));
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(p @ (Popup::YearReport(_) | Popup::Chronicle(_))) => {
+                frame.blit(&assets.icon(0xB8)[0], 0, 0);
+                // banner of player 0xFF (formats §9.1): the title alone, no gold display or name
+                frame.blit(&assets.icon(BANNER)[0], 1, 0);
+                let title = [b"$t$|$H$Z$CEreignisse in Mittelland, A.D. ".as_slice(), &t(&self.shown_year().to_string())].concat();
+                text::draw(frame, &assets.font, &text::layout(&assets.font, &title, &[], &[], 640, &[]), 0, 0);
+                p.window(assets, &[]).unwrap().with_text_dy(-self.scroll_of(p)).draw_over(frame, assets, |_| {});
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(p @ Popup::Report(lines)) => {
+                // turn-end report (rules-12 §2): wooden desk ICONB7, banner "Ereignisse", text window at (30, 110, 520, 290)
+                frame.blit(&assets.icon(0xB7)[0], 0, 0);
+                self.draw_banner(frame, assets, &assets.text(0xBB3B0), true);
+                let w = p.window(assets, &[]).unwrap().with_text_dy(-self.scroll_of(p));
+                w.draw_over(frame, assets, |_| {});
+                // the gift menu's choices keep their gems (rules-63 §2; playtest report), the chosen one lit (live A/B)
+                let [_, y, _, h] = REPORT_BOX;
+                let lit = report_lit(lines);
+                for k in 0..w.laid.items.len() {
+                    let it = w.item_rect(k);
+                    if it.y >= y && it.y + 16 <= y + h {
+                        frame.blit(&assets.icon(if lit.contains(&k) { 0x74 } else { 0x73 })[0], it.x, it.y);
+                    }
+                }
+                return Some(Some(Cursor::Arrow));
+            }
+            Some(Popup::Map(_)) => {}
+            Some(Popup::Ertraege { prod, exports, given }) => {
+                self.draw_ertraege(frame, assets, prod, *exports, *given);
+                return Some(Some(Cursor::Arrow));
+            }
+            _ => {}
+        }
+        None
     }
 }
