@@ -239,9 +239,20 @@ fn real_extras_house_rules_and_guards() {
         shot(&g, &assets, &format!("extras_page{page}"));
         g.popups.clear();
     }
+    // the Kostenwarnung tooltip: title and two lines
+    assets.prefs.borrow_mut().tooltips = true;
+    g.open(&assets, Menu::Extras(1));
+    assert_eq!(g.popups.len(), 1);
+    let r = g.popups.front().unwrap().window(&assets, &[]).unwrap().item_rect(2);
+    let at = (r.x + 2, r.y + 2);
+    g.tip = Rest { at, ms: tips::TIP_MS };
+    let tip = g.tooltip(&assets, at).unwrap();
+    assert!(tip.starts_with("Kostenwarnung") && tip.lines().count() == 3, "{tip}");
+    shot_at(&g, &assets, "cost_guard_tip", at);
+    g.popups.clear();
     {
         let mut p = assets.prefs.borrow_mut();
-        (p.ledger, p.price_table, p.event_log) = (false, false, false);
+        (p.ledger, p.price_table, p.event_log, p.tooltips) = (false, false, false, false);
     }
     for k in [Pref::AutoHeir, Pref::Slippage, Pref::RivalTraders, Pref::LateSinks, Pref::CostGuard, Pref::LoanSummary, Pref::ReportHeader] {
         g.act_keep(Action::Opt(Opt::Pref(k), Menu::Extras(2)), &mut ctx);
@@ -330,7 +341,29 @@ fn real_extras_house_rules_and_guards() {
     g.st.persons[h].set_cash_raw(10);
     g.act(build.clone(), &mut ctx);
     assert!(front(&g).contains("Trotzdem kaufen?") && g.st.persons[h].cash() == 10, "{}", front(&g));
+    assert!(front(&g).contains("geduldet"), "a tolerated overdraft: the mild text");
     shot(&g, &assets, "cost_guard_ask");
+    // deep in the red: the seizure text
+    g.popups.clear();
+    let deep = -g.st.net_worth(h).max(0) / 20;
+    g.st.persons[h].set_cash_raw(deep);
+    g.act(build.clone(), &mut ctx);
+    assert!(front(&g).contains("Pfändung"), "{}", front(&g));
+    shot(&g, &assets, "cost_guard_seizure");
+    // the last branch at stake (on a copy with the other branches freed)
+    let saved = g.st.clone();
+    for o in g.st.props_of(h, mad_sim::state::KIND_BRANCH).filter(|&o| o != b).collect::<Vec<_>>() {
+        g.st.free_property(o);
+    }
+    g.popups.clear();
+    g.st.persons[h].set_cash_raw(-50_000);
+    g.act(build.clone(), &mut ctx);
+    assert!(front(&g).contains("letzte Niederlassung"), "{}", front(&g));
+    shot(&g, &assets, "cost_guard_last");
+    g.st = saved;
+    g.popups.clear();
+    g.st.persons[h].set_cash_raw(10);
+    g.act(build.clone(), &mut ctx);
     let Some(Popup::Choice { acts, .. }) = g.popups.front() else { panic!() };
     let yes = acts[0].clone();
     g.act(Action::Close, &mut ctx);

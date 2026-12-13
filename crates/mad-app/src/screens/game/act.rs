@@ -101,7 +101,8 @@ impl Game {
         Some([&b"$C"[..], &t(p.tr(de, en)), b"$N$N%m  %m"].concat())
     }
 
-    /// Ours (pref `cost_guard`): the Ja/Nein question before a purchase that leaves the cash below 0: residence,
+    /// Ours (pref `cost_guard`): the Ja/Nein question before a purchase that leaves the cash below 0 (mild while the
+    /// overdraft is tolerated, strong once the year-end seizure starts): residence,
     /// storage and transporter purchases, a courtship gift, the castle offer. The price is what the command takes on
     /// a copy of the state (its draws go with the copy), or the price the sim asked.
     pub(super) fn cost_guard(&self, assets: &Assets, a: &Action) -> Option<Vec<u8>> {
@@ -133,9 +134,20 @@ impl Game {
         if left >= 0 || left >= cash {
             return None;
         }
+        // the year-end debt check tolerates an overdraft of 1/20 of the net worth (rules-02 §10.1); below it the
+        // seizure starts, and with it the jury and the tower
         let mut q = format!("{} {} {}", p.tr("Nach dem Kauf sind", "After the purchase the cash is"), dotted(left), p.tr("Taler in der Kasse.", "Taler."));
-        if copy.debt_outlook(h).is_some() {
-            q += p.tr(" Am Jahresende droht dann eine Pfändung.", " A seizure then threatens at the year's end.");
+        match copy.debt_outlook(h) {
+            None => {
+                let allowed = (copy.net_worth(h) / 20).max(0);
+                q += p.tr(&format!(" Ein Minus bis {} Taler wird geduldet.", dotted(allowed)), &format!(" An overdraft up to {} Taler is tolerated.", dotted(allowed)));
+            }
+            Some((debt, last)) => {
+                q += p.tr(&format!(" Das sind {} Taler unter dem erlaubten Minus: am Jahresende drohen Pfändung, Gericht und Turm!", dotted(debt)), &format!(" That is {} Taler below the allowed overdraft: seizure, court and tower threaten at the year's end!", dotted(debt)));
+                if last && !copy.house.debt_mercy {
+                    q += p.tr(" Auch die letzte Niederlassung kann verloren gehen.", " Even the last branch may be lost.");
+                }
+            }
         }
         q += p.tr(" Trotzdem kaufen?", " Buy anyway?");
         Some([&b"$C"[..], &t(&q), b"$N$N%m  %m"].concat())
@@ -153,7 +165,7 @@ impl Game {
             return Next::Stay;
         }
         if let Some(q) = self.cost_guard(ctx.assets, &a) {
-            self.popups.push_front(Self::yes_no(ctx.assets, q, [100, 140, 440, 200], Action::Sure(Box::new(a))));
+            self.popups.push_front(Self::yes_no(ctx.assets, q, [100, 120, 440, 240], Action::Sure(Box::new(a))));
             return Next::Stay;
         }
         self.act_now(a, ctx)
