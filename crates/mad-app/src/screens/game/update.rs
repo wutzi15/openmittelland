@@ -596,3 +596,204 @@ fn right_click_answer(q: &Ask, in_window: bool) -> Option<u32> {
         _ => None,
     }
 }
+
+impl Game {
+    /// The auction hall runs by itself (rules-08 §1.4, rules-25 §1): a human bids by pressing his hotkey, otherwise the
+    /// tick ends when its frames (50 ms each) and its speech are done; a click cuts a hammer tick's wait short
+    /// (rules-25 §1.3 step 6). Ours: every tick stays at least 100 ms so a bid line can be read [UNVERIFIED].
+    fn auction_input(&mut self, ctx: &mut Ctx, input: &crate::input::Input) -> Option<Next> {
+        let Some(Ask::AuctionTick { strip, fresh, blow, hammer, lot, .. }) = self.pending.as_ref().map(|q| &q.ask) else { return None };
+        if !matches!(self.popups.front(), Some(Popup::Choice { menu: Some(Menu::Question), .. })) {
+            return None;
+        }
+        let frames: u32 = strip.iter().skip(*fresh as usize).map(|&(_, a, b)| u32::from(b.saturating_sub(a))).sum();
+        let (blow, hammer, lot) = (*blow, *hammer, *lot);
+        // ours (`prefs.skip_lot`): a skipped lot's ticks are answered "nobody presses" at once, the same answers a
+        // silent human gives by waiting, so the sim's draws and the result are those of watching it
+        let skip = ctx.assets.prefs.borrow().skip_lot;
+        match self.skip_lot {
+            Some(l) if skip && (l == lot || l == 0xFF) => {
+                self.skip_lot = Some(lot);
+                return Some(self.act(Action::Answer(0), ctx));
+            }
+            Some(_) => self.skip_lot = None,
+            None => {}
+        }
+        for e in &input.events {
+            match *e {
+                Event::Key(Key::Tab) if skip => {
+                    self.skip_lot = Some(lot);
+                    return Some(self.act(Action::Answer(0), ctx));
+                }
+                Event::Left(x, y)
+                    if skip
+                        && let Some(Popup::Choice { acts, .. }) = self.popups.front()
+                        && let Some(w) = self.popups.front().and_then(|p| p.window(ctx.assets, &[]))
+                        && w.item_at((x, y)).is_some_and(|k| matches!(acts.get(k), Some(Action::SkipLot))) =>
+                {
+                    self.skip_lot = Some(lot);
+                    return Some(self.act(Action::Answer(0), ctx));
+                }
+                Event::Key(Key::Char(c)) => {
+                    let k = self.st.humans().take(6).position(|h| self.st.persons[h].hotkey().eq_ignore_ascii_case(&c));
+                    if let Some(k) = k {
+                        return Some(self.act(Action::Answer(k as u32 + 1), ctx));
+                    }
+                }
+                Event::Left(..) if blow => return Some(self.act(Action::Answer(0), ctx)),
+                Event::Key(Key::Escape) => return Some(self.act(Action::Answer(mad_sim::AUCTION_ESC), ctx)),
+                // any other key ends the tick's wait (rules-42 §8)
+                Event::Key(_) => return Some(self.act(Action::Answer(0), ctx)),
+                _ => {}
+            }
+        }
+        // rules-42 §8: the auctioneer's frames (one BIOS tick each), 200 ms after the second blow, the blow's speech,
+        // then the menu wait: 1.5 s after a tick with frames, else 2.0 s
+        let anim = frames * 55 + if blow { u32::from(hammer == 2) * 200 + self.timers.speech } else { 0 };
+        if self.timers.ask >= anim + if frames > 0 { 1500 } else { 2000 } {
+            return Some(self.act(Action::Answer(0), ctx));
+        }
+        Some(Next::Stay)
+    }
+
+    pub(super) fn repeatable(&self, assets: &Assets, pos: (i32, i32)) -> bool {
+        // the castle order word waits for the release (rules-26 §7.3), the status glyph is not a Step
+        let step = |w: &crate::screens::Window, acts: &[Action]| {
+            w.item_at(pos).and_then(|k| acts.get(k)).is_some_and(|a| matches!(a, Action::Step(f, _) if !matches!(f, Field::Order(_, _, OrderField::TroopKind))))
+        };
+        // castle screen: the troop counts and the order book toggle repeat as well
+        let room = |r| matches!(r, Some(Room::Burg(_))) && matches!(self.room_action(assets, r.unwrap(), pos), Some(Action::Dismiss(..) | Action::Open(Menu::Orders(_))));
+        match self.popups.front() {
+            Some(p @ Popup::Choice { acts, menu: Some(Menu::Orders(_)), rect, .. }) if self.popups.len() == 1 => {
+                if hit(*rect, pos) { p.window(assets, &[]).is_some_and(|w| step(&w, acts)) } else { room(self.room) }
+            }
+            Some(p @ Popup::Choice { acts, .. }) => p.window(assets, &[]).is_some_and(|w| step(&w, acts)),
+            Some(_) => false,
+            None if matches!(self.room, Some(Room::Burg(_))) => room(self.room),
+            // the wage percentages repeat too: the screen only redraws its coin pictures (rules-54 §4)
+            None if self.room == Some(Room::Bezahlung) => true,
+            None => self.branch.is_some_and(|b| {
+                let (w, acts) = self.branch_window(assets, b, &[]);
+                step(&w, &acts)
+            }),
+        }
+    }
+
+    /// A click or key on the room or Kontor (no window in front).
+    fn handle_room_event(&mut self, ctx: &mut Ctx, e: Event) -> Next {
+        match (e, self.branch) {
+            (Event::Right(..) | Event::Key(Key::Escape), Some(_)) => self.branch = None,
+            // leaving a room: a castle goes back to Söldner & Räuber, the Kreditbuch to the Schreibstube (live A/B)
+            (Event::Right(..) | Event::Key(Key::Escape), None) if self.room.is_some() => {
+                self.room = match self.room {
+                    Some(Room::Burg(_)) => Some(Room::Truppen),
+                    Some(Room::Kreditbuch) => Some(Room::Schreibstube),
+                    _ => None,
+                }
+            }
+            // the gold display opens the bribery map (0x4F370 = 0x45C30 mode 1) on every screen with a banner that
+            // calls it: Kontor, map, branch, Schreibstube, Kirche, wages, Söldner, Hinterzimmer, Kirchgang (rules-64 §1)
+            (Event::Left(x, y), _)
+                if hit(GOLD_RECT, (x, y))
+                    && self.me().is_some()
+                    && (self.branch.is_some() || matches!(self.room, Some(Room::Handel | Room::Schreibstube | Room::Kirche | Room::Bezahlung | Room::Truppen | Room::Hinterzimmer | Room::Kirchgang))) =>
+            {
+                self.open(ctx.assets, Menu::Targets(Plot::Bribe));
+            }
+            // ours: Tab opens the Extras window (all our options and windows) wherever no window is in front
+            (Event::Key(Key::Tab), _) if self.me().is_some() => self.open(ctx.assets, Menu::Extras(0)),
+            // ours (pref `sell_all`): V at the Kontor or on the Handel map
+            (Event::Key(Key::Char(b'v' | b'V')), None) if self.me().is_some() && matches!(self.room, None | Some(Room::Handel)) && ctx.assets.prefs.borrow().sell_all => {
+                return self.act(Self::sell_all_ask(ctx.assets), ctx);
+            }
+            (Event::Left(x, y), None) if self.room == Some(Room::Bezahlung) => self.wage_click(ctx.assets, (x, y)),
+            (Event::Left(x, y), None) if let Some(r) = self.room => {
+                if let Some(a) = self.room_action(ctx.assets, r, (x, y)) {
+                    self.spot_click = Some((x, y));
+                    let n = self.act_keep(a, ctx);
+                    if !matches!(n, Next::Stay) {
+                        return n;
+                    }
+                }
+            }
+            (Event::Left(x, y), Some(b)) => {
+                let n = self.click_branch(ctx, b, (x, y));
+                if !matches!(n, Next::Stay) {
+                    return n;
+                }
+            }
+            // ours: `u` in the Kontor takes the last turn end back (Rückgängig option)
+            (Event::Key(Key::Char(b'u' | b'U')), None) if self.room.is_none() && self.undo.is_some() => return self.act(Action::Undo, ctx),
+            // Right click in the Kontor ends the round (spec 01), confirmed per config (§9.2).
+            (Event::Right(..), None) if self.me().is_some() => match self.end_turn_dialog(ctx.assets) {
+                Some(p) => self.popups.push_back(p),
+                None => drop(self.act(Action::EndTurn, ctx)),
+            },
+            (Event::Left(x, y), None) => self.click_kontor(ctx.assets, (x, y)),
+            // ours (`prefs.shortcuts`): Kontor keys, Space / Enter end the turn, ? the key list
+            (Event::Key(k), _) if self.me().is_some() && ctx.assets.prefs.borrow().shortcuts && self.shortcut(ctx, k) => {}
+            // ours: the production help of the branch screen (key H) and the Kontor keys of the ledger and the
+            // price table, each behind its option
+            (Event::Key(Key::Char(c)), Some(b)) if c.eq_ignore_ascii_case(&b'h') && ctx.assets.prefs.borrow().production_help => self.open(ctx.assets, Menu::ProdHelp(b)),
+            // ours (pref `order_copy`): C copies the branch's four order slots, E writes them into this branch through
+            // the sim, which sets each slot's status
+            (Event::Key(Key::Char(c)), Some(b)) if matches!(c.to_ascii_lowercase(), b'c' | b'e') && ctx.assets.prefs.borrow().order_copy => {
+                let msg = if c.eq_ignore_ascii_case(&b'c') {
+                    self.clip = Some(std::array::from_fn(|k| self.st.props[b].order(k)));
+                    ctx.assets.prefs.borrow().tr("Aufträge kopiert.", "Orders copied.")
+                } else if let Some(clip) = self.clip {
+                    for (k, order) in clip.into_iter().enumerate() {
+                        self.sim(ctx.assets, Command::SetOrder { branch: b as u8, slot: k as u8, order });
+                    }
+                    return Next::Stay;
+                } else {
+                    ctx.assets.prefs.borrow().tr("Noch nichts kopiert.", "Nothing copied yet.")
+                };
+                self.popups.push_front(Form::new(&[&b"$C"[..], &t(msg)].concat()).popup(ctx.assets, 160, 320, None));
+            }
+            (Event::Key(Key::Char(c)), None) if self.room.is_none() && self.me().is_some() => {
+                let (ledger, prices, log) = { let p = ctx.assets.prefs.borrow(); (p.ledger, p.price_table, p.event_log) };
+                match c.to_ascii_lowercase() {
+                    b'b' if ledger => self.open(ctx.assets, Menu::Ledger(0)),
+                    b'p' if prices => self.open(ctx.assets, Menu::Prices),
+                    b'l' if log => self.open(ctx.assets, Menu::Log(0)),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        Next::Stay
+    }
+
+    pub(super) fn click_kontor(&mut self, assets: &Assets, pos: (i32, i32)) {
+        self.spot_click = None;
+        if self.me().is_none() {
+            return;
+        }
+        if hit(GOLD_RECT, pos) {
+            // Gold display (0x4F370): bribery (spec 03 §4.1).
+            return self.open(assets, Menu::Targets(Plot::Bribe));
+        }
+        if hit(BANNER_RECT, pos) {
+            // Banner (0x4D1E0): Spieloptionen (§10.8).
+            self.room = Some(Room::Optionen);
+            return;
+        }
+        // First match wins where rectangles overlap (Bezahlung over Handel), see `spot_table`.
+        let Some(&(spot, ..)) = SPOTS.iter().find(|s| hit(s.3, pos)) else { return };
+        self.spot_click = Some(pos);
+        let confessionless = self.me().is_some_and(|h| self.st.persons[h].religion() == 2);
+        match spot {
+            Spot::Handel => self.room = Some(Room::Handel),
+            Spot::Spielstand => self.open(assets, Menu::Spielstand),
+            Spot::Schreibstube => self.room = Some(Room::Schreibstube),
+            Spot::Bezahlung => self.room = Some(Room::Bezahlung),
+            Spot::Hinterzimmer => self.room = Some(Room::Hinterzimmer),
+            // §9.2: confessionless players get the confession choice instead of the church.
+            Spot::Kirche if confessionless => self.open(assets, Menu::JoinChurch),
+            Spot::Kirche => self.room = Some(Room::Kirche),
+            Spot::Truppen => self.room = Some(Room::Truppen),
+            Spot::GiveUp => self.popups.push_back(Self::yes_no(assets, assets.text(addr::GIVE_UP), [100, 140, 440, 200], Action::GiveUp)),
+        }
+    }
+}
