@@ -1024,7 +1024,7 @@ enum Popup {
     /// Full-screen `ICONBB` with the announce text (§9.3).
     NextPlayer(Vec<u8>),
     /// Book spread: produced (good, amount), export revenue (None = nothing sold), given away.
-    Ertraege(Vec<(u8, u32)>, Option<i64>, u32),
+    Ertraege { prod: Vec<(u8, u32)>, exports: Option<i64>, given: u32 },
     /// Our event list for everything §9 has no screen for; paged by measured height.
     Report(Vec<String>),
     /// The year-end report (ICONB8, window (100, 126, 440, 300), banner "Ereignisse in Mittelland").
@@ -1122,12 +1122,12 @@ pub struct Game {
     tree_bars: Vec<(i32, i32, i32)>,
     /// formats §8.7: the last hovered item index (0x84D4C, kept across windows) and whether the highlight is off
     /// since a click re-entered the menu unlit; it lights again only when the hovered index changes
-    hover: (Option<usize>, bool),
+    hover: Hover,
     /// The banner's gold display is a menu item (formats §9.1): lit under the pointer, and it stays lit under the
     /// bribery map it opens, which does not repaint the banner (live A/B)
     gold_hot: bool,
     /// Ours (`prefs.tooltips`): where the pointer rests and for how many ms.
-    tip: ((i32, i32), u32),
+    tip: Rest,
     /// rules-55 §15: 0x85CC0 "no branch visited this turn", set at the turn start, cleared when a branch screen opens
     /// (kept app-side: the replay rebuilds the sim state from commands, and opening a branch is no command)
     unvisited: bool,
@@ -1195,7 +1195,7 @@ pub struct Game {
     /// typed name of the child being named (CP437)
     child_name: Vec<u8>,
     /// Births waiting for a name: slot, announcement (with its speech), cradle sound rolls (rules-19 §2.1).
-    cradles: Vec<(u8, Vec<u8>, [u8; 2])>,
+    cradles: Vec<Cradle>,
     /// Church wedding progress inside one sim command (rules-15 §7.1): 1 = portal and priest shown, 2 = the
     /// vows were asked, 3 = a human canon said he has no objection. Back to 0 when the command commits.
     church: u8,
@@ -1280,6 +1280,25 @@ struct Cfg {
 struct Clock<K> {
     ms: u32,
     key: K,
+}
+
+/// formats §8.7: the last hovered item index and whether the highlight is off (see `Game::hover`).
+struct Hover {
+    item: Option<usize>,
+    off: bool,
+}
+
+/// Where the pointer rests and for how many ms.
+struct Rest {
+    at: (i32, i32),
+    ms: u32,
+}
+
+/// A birth waiting for a name (rules-19 §2.1): the child's slot, the announcement (with its speech), cradle sound rolls.
+struct Cradle {
+    slot: u8,
+    said: Vec<u8>,
+    cry: [u8; 2],
 }
 
 /// Ours: a human's year in the ledger. `branches`: (city, sales revenue, wages + means + transport) per branch.
@@ -1377,9 +1396,9 @@ impl Game {
             scores_tt: (0, 0),
             report_year: None,
             tree_bars: vec![],
-            hover: (None, false),
+            hover: Hover { item: None, off: false },
             gold_hot: false,
-            tip: ((-1, -1), 0),
+            tip: Rest { at: (-1, -1), ms: 0 },
             unvisited: true, // a loaded game starts in a turn with no branch visited yet
             tree_rival: None,
             tree_rivals: vec![],
@@ -2179,7 +2198,7 @@ impl Game {
         let inner = match self.popups.front()? {
             Popup::Report(_) | Popup::YearReport(_) | Popup::Chronicle(_) if self.scroll.s < self.scroll.target => return None,
             Popup::Report(_) | Popup::YearReport(_) | Popup::Chronicle(_) => self.scroll.bottom as usize,
-            Popup::Award(_) | Popup::Bill(..) | Popup::Will(_) | Popup::Ertraege(..) => 0,
+            Popup::Award(_) | Popup::Bill(..) | Popup::Will(_) | Popup::Ertraege { .. } => 0,
             Popup::Scene { boxes, .. } | Popup::Court { boxes, .. } if hold_of(&boxes[0].1).is_none() => boxes.len(),
             // the election's click steps (candidate lines, result) show the wheel; votes and the prompt do not (live A/B)
             Popup::Election(el) if el.steps.get(el.pos).is_some_and(|st| !st.timed && !st.ask) => 1000 + el.pos,
@@ -3806,18 +3825,18 @@ impl Screen for Game {
         self.scroll_sync(ctx.assets);
         let click = input.events.iter().find_map(|e| if let Event::Left(x, y) = e { Some((*x, *y)) } else { None });
         // ours (`prefs.tooltips`): the rest time of the pointer, restarted by a move or any input
-        self.tip = if self.tip.0 == input.mouse && input.events.is_empty() { (input.mouse, self.tip.1.saturating_add(dt_ms)) } else { (input.mouse, 0) };
+        self.tip = Rest { at: input.mouse, ms: if self.tip.at == input.mouse && input.events.is_empty() { self.tip.ms.saturating_add(dt_ms) } else { 0 } };
         match self.popups.front() {
             None => self.gold_hot = self.me().is_some() && hit(GOLD_RECT, click.unwrap_or(input.mouse)),
             Some(Popup::Map(Plot::Bribe)) => {}
             Some(_) => self.gold_hot = false,
         }
         let idx = self.popups.front().and_then(|p| p.window(ctx.assets, &[])).and_then(|w| w.item_at(click.unwrap_or(input.mouse)));
-        if idx != self.hover.0 {
-            self.hover = (idx, false);
+        if idx != self.hover.item {
+            self.hover = Hover { item: idx, off: false };
         }
         if idx.is_some() && click.is_some() {
-            self.hover.1 = true;
+            self.hover.off = true;
         }
         if self.scroll.s < self.scroll.target {
             self.timers.scroll += dt_ms;
@@ -3829,7 +3848,7 @@ impl Screen for Game {
             self.timers.scroll = 0;
         }
         // Erträge: one harvest line per produced good, 1.5 s each, a key or right click skips it (rules-50 §3)
-        if let Some(Popup::Ertraege(prod, _, given)) = self.popups.front() {
+        if let Some(Popup::Ertraege { prod, given, .. }) = self.popups.front() {
             let n_goods = prod.iter().filter(|p| p.1 > 0).count().min(if *given > 0 { 11 } else { 13 });
             if self.ert_reveal.0 < n_goods {
                 self.ert_reveal.1 += dt_ms;
@@ -3964,7 +3983,7 @@ impl Screen for Game {
             }
             // the cradle starts the first baby sound together with the narration (rules-19 §2.1 step 6)
             if let Some(Popup::Choice { menu: Some(Menu::Naming(slot)), .. }) = self.popups.front()
-                && let Some(&(_, _, [x, _])) = self.cradles.iter().find(|c| c.0 == *slot)
+                && let Some(&Cradle { cry: [x, _], .. }) = self.cradles.iter().find(|c| c.slot == *slot)
                 && let Some(w) = ctx.assets.speech_wav(&format!("{:07}", 14 + x))
             {
                 ctx.audio.play_wav(w);
@@ -4117,8 +4136,8 @@ impl Screen for Game {
                         self.st.set_name_str(slot as usize, &name);
                         self.child_name.clear();
                         // step 10: the second baby sound after the name
-                        if let Some(k) = self.cradles.iter().position(|c| c.0 == slot) {
-                            let [x, r] = self.cradles.remove(k).2;
+                        if let Some(k) = self.cradles.iter().position(|c| c.slot == slot) {
+                            let [x, r] = self.cradles.remove(k).cry;
                             if let Some(w) = ctx.assets.speech_wav(&format!("{:07}", 14 + (x + 1 + r) % 5)) {
                                 self.timers.cry = wav_ms(&w).max(1);
                                 ctx.audio.play_wav(w);
@@ -4335,7 +4354,7 @@ impl Game {
             }
             Some(p @ Popup::Choice { items, acts, .. }) if self.is_scene(p) => {
                 frame.blit(&assets.icon(KUPPLERIN_BG)[0], 0, 0);
-                let hover: Vec<usize> = p.window(assets, &[]).unwrap().item_at(mouse).filter(|_| !self.hover.1).into_iter().collect();
+                let hover: Vec<usize> = p.window(assets, &[]).unwrap().item_at(mouse).filter(|_| !self.hover.off).into_iter().collect();
                 let w = p.window(assets, &hover).unwrap();
                 w.draw_text(frame, assets);
                 for k in 0..items.len() {
@@ -4367,7 +4386,7 @@ impl Game {
                     _ => 0xBE,
                 };
                 frame.blit(&assets.icon(pic)[0], 0, 0);
-                let hover: Vec<usize> = p.window(assets, &[]).unwrap().item_at(mouse).filter(|_| !self.hover.1).into_iter().collect();
+                let hover: Vec<usize> = p.window(assets, &[]).unwrap().item_at(mouse).filter(|_| !self.hover.off).into_iter().collect();
                 let w = p.window(assets, &hover).unwrap();
                 w.draw_text(frame, assets);
                 let gems = match ask {
@@ -4424,7 +4443,7 @@ impl Game {
                     let (x, y) = if (0x160..=0x169).contains(&pic) || (0x16A..=0x16C).contains(&pic) { (437, 56) } else { (445, 44) };
                     frame.blit(&assets.icon(pic)[0], x, y);
                 }
-                let hover: Vec<usize> = p.window(assets, &[]).unwrap().item_at(mouse).filter(|_| !self.hover.1).into_iter().collect();
+                let hover: Vec<usize> = p.window(assets, &[]).unwrap().item_at(mouse).filter(|_| !self.hover.off).into_iter().collect();
                 let w = p.window(assets, &hover).unwrap();
                 if matches!(self.pending.as_ref().map(|q| &q.ask), Some(Ask::AttendAuction { .. })) {
                     // the attendance question is a parchment window (120, 240 − h/2, 400, h, 0x8810), rules-12 §3.5
@@ -4534,7 +4553,7 @@ impl Game {
                 return Some(Cursor::Arrow);
             }
             Some(Popup::Map(_)) => {}
-            Some(Popup::Ertraege(prod, exports, given)) => {
+            Some(Popup::Ertraege { prod, exports, given }) => {
                 self.draw_ertraege(frame, assets, prod, *exports, *given);
                 return Some(Cursor::Arrow);
             }
@@ -4654,7 +4673,7 @@ impl Game {
         if let Some(p) = self.popups.front()
             && let Some(w) = p.window(assets, &[])
         {
-            let mut hover: Vec<usize> = w.item_at(mouse).filter(|_| !self.hover.1).into_iter().collect();
+            let mut hover: Vec<usize> = w.item_at(mouse).filter(|_| !self.hover.off).into_iter().collect();
             let editing = self.save_edit.filter(|_| matches!(p, Popup::Choice { menu: Some(Menu::Save), .. }));
             if let Some(k) = editing {
                 // the slot being named is red with a red "<" after the text (live A/B)

@@ -248,9 +248,9 @@ fn real_orig_save_screens() {
         shot_at(&g, &assets, &format!("os_denounce{k}"), at);
     }
     // formats §8.7: after a click the highlight stays off until the hovered index changes
-    assert!(g.hover.1);
+    assert!(g.hover.off);
     g.update(&mut ctx, &crate::input::Input { mouse: (5, 5), ..Default::default() }, 0);
-    assert!(!g.hover.1);
+    assert!(!g.hover.off);
     // Fürstenbrück's Lager icon without the cash (capture 2026-11-16)
     g.popups.clear();
     g.room = Some(Room::Handel);

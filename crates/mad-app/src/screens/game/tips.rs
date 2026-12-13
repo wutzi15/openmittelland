@@ -127,7 +127,7 @@ impl Game {
     /// The tooltip under the rested pointer, if the option is on and there is a click target.
     pub(super) fn tooltip(&self, assets: &Assets, mouse: (i32, i32)) -> Option<String> {
         let p = assets.prefs.borrow();
-        if !p.tooltips || self.tip.0 != mouse || self.tip.1 < TIP_MS {
+        if !p.tooltips || self.tip.at != mouse || self.tip.ms < TIP_MS {
             return None;
         }
         let tr = |de: &'static str, en: &'static str| p.tr(de, en).to_string();
@@ -289,7 +289,7 @@ impl Game {
     /// Ours (`prefs.office_info`): the office of the open tree window under the rested pointer, and its info lines.
     pub(super) fn office_tip(&self, assets: &Assets, mouse: (i32, i32)) -> Option<Vec<String>> {
         let p = assets.prefs.borrow();
-        if !p.office_info || self.tip.0 != mouse || self.tip.1 < TIP_MS {
+        if !p.office_info || self.tip.at != mouse || self.tip.ms < TIP_MS {
             return None;
         }
         let Some(Popup::Choice { menu: Some(Menu::Tree(_, loc, church)), .. }) = self.popups.front() else { return None };

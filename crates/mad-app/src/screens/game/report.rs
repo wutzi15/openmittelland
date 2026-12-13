@@ -331,7 +331,7 @@ impl Game {
         }
         if *year > 1600 {
             self.ert_reveal = (0, 0);
-            self.popups.push_back(Popup::Ertraege(prod, exports, given));
+            self.popups.push_back(Popup::Ertraege { prod, exports, given });
         }
         if !rest.is_empty() {
             self.popups.push_back(Popup::Report(rest));
@@ -816,7 +816,7 @@ impl Game {
                 let g = self.st.persons[*parent as usize].gender() as u32;
                 let sex = assets.text_table((0xB7124, 2)).get(usize::from(*female)).cloned().unwrap_or_default();
                 let text = subst_seq(&subst(&assets.text_table((0xB711C, 2))[g as usize], b"%1N1", &t(&self.pref(*parent, 1, 1))), b"%s", &[sex]);
-                self.cradles.push((*slot, [speech(226_900 + 2 * g + u32::from(*female)), text].concat(), *cry));
+                self.cradles.push(Cradle { slot: *slot, said: [speech(226_900 + 2 * g + u32::from(*female)), text].concat(), cry: *cry });
                 self.open(assets, Menu::Naming(*slot));
             }
             // church wedding (rules-15 §7.1): portal, priest, vows and the feast verdict came with the questions

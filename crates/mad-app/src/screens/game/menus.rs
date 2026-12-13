@@ -1114,7 +1114,7 @@ impl Game {
             Menu::Naming(slot) => {
                 // on the cradle (rules-19 §2.1 steps 7, 8): the announcement at the top, then EXE 0xBAA4C
                 // ("$16H$C... Welchen Namen soll das Kind tragen?$Z%m$N") on line 16; the name is typed, Enter confirms
-                let said = self.cradles.iter().find(|c| c.0 == slot).map(|c| c.1.clone()).unwrap_or_default();
+                let said = self.cradles.iter().find(|c| c.slot == slot).map(|c| c.said.clone()).unwrap_or_default();
                 let head = assets.text(0xBAA4C);
                 let mut label = self.child_name.clone();
                 label.push(b'$'); // the caret: glyph 0x24, a solid wedge (rules-42 §3; items print `$` literally)

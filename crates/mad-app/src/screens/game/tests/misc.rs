@@ -104,9 +104,9 @@ fn real_new_game_year_cycle() {
         g.act(Action::EndTurn, &mut ctx);
     }
     assert_eq!((g.st.year, g.me()), (1601, first));
-    assert!(g.popups.iter().any(|p| matches!(p, Popup::Ertraege(..))));
+    assert!(g.popups.iter().any(|p| matches!(p, Popup::Ertraege { .. })));
     // the year's own windows still show 1600 (live A/B); the Kontor after them shows 1601
-    g.popups.retain(|p| matches!(p, Popup::Ertraege(..)));
+    g.popups.retain(|p| matches!(p, Popup::Ertraege { .. }));
     assert!(g.banner_text(b"Kontor").windows(4).any(|w| w == b"1601"));
     let auto = assets.user_saves.join("GAME5.DAT");
     assert_eq!(State::from_game_dat(&std::fs::read(&auto).unwrap(), 1).unwrap().year, 1601);

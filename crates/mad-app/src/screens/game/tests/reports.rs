@@ -11,7 +11,7 @@ fn real_certificate_after_ertraege() {
     g.popups.clear();
     g.report(&assets, vec![SimEvent::TurnStart { person: h, year: 1601 }, SimEvent::Certificate { person: h, level: 1 }], vec![]);
     let at = |f: fn(&Popup) -> bool| g.popups.iter().position(f).unwrap();
-    assert!(at(|p| matches!(p, Popup::Ertraege(..))) < at(|p| matches!(p, Popup::Award(_))));
+    assert!(at(|p| matches!(p, Popup::Ertraege { .. })) < at(|p| matches!(p, Popup::Award(_))));
 }
 
 /// Mission success replays the first history entry per code, each on its picture, then congratulates.
@@ -459,12 +459,12 @@ fn real_ertraege_overflow() {
     let mut g = Game::start(&assets, State::new_game(9, 3, &[mad_sim::world::HumanSetup::test(4)]).unwrap());
     g.popups.clear();
     let prod: Vec<(u8, u32)> = (0..15u8).map(|k| (k, 100 + 37 * k as u32)).collect();
-    g.popups.push_back(Popup::Ertraege(prod, Some(12345), 0));
+    g.popups.push_back(Popup::Ertraege { prod, exports: Some(12345), given: 0 });
     g.ert_reveal = (99, 0);
     shot(&g, &assets, "ertraege_full");
     // live A/B (1601 Erträge of the 1600 capture): 174 Wolle, nothing exported
     g.popups.clear();
-    g.popups.push_back(Popup::Ertraege(vec![(3, 174)], None, 0));
+    g.popups.push_back(Popup::Ertraege { prod: vec![(3, 174)], exports: None, given: 0 });
     g.ert_reveal = (0, 0);
     shot(&g, &assets, "ertraege_harvest");
     // rules-50 §3: the harvest line waits 1.5 s, then the row replaces it
