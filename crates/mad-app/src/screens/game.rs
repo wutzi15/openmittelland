@@ -1185,29 +1185,10 @@ pub struct Game {
     revealed: Option<u16>,
     /// kind of the disaster scene being told (its branch and insurance captions use its picture)
     disaster: usize,
-    /// time the front court popup has been shown (figure animation), and how many popups were queued then
-    court_ms: u32,
-    /// Running time of the screen, for idle animations (map flags).
-    clock_ms: u32,
-    /// Time on the current scene box and its key (popups, boxes left), for `$<n>T` boxes.
-    scene_ms: (u32, (usize, usize)),
-    /// Length of the speech started last.
-    speech_ms: u32,
-    /// Time since the current question appeared (drives the auctioneer's hammer frames).
-    ask_ms: u32,
+    /// how many popups were queued when the front court popup came up (`timers.court`)
     court_len: usize,
     /// Ours (`prefs.skip_lot`): the auction lot whose ticks are answered without waiting; 0xFF = the next lot.
     skip_lot: Option<u8>,
-    /// Config bytes the turn flow reads (§9.2, §9.3): end-turn flags `0x17D`, announce `0x17E`.
-    cfg_end: u8,
-    /// Text speed 0..5 (CONFIG.DAT 0x0F3, rules-43 §2): the report scroll step `SCROLL_STEPS[speed]`.
-    text_speed: u8,
-    cfg_announce: bool,
-    /// Option flag dword (CONFIG.DAT 0x17D), volume bars 0..=16, speech, film size, scrolling.
-    opts: u32,
-    /// Digital, music and speech volume as CONFIG.DAT stores them: 0x194, 0x195 (0..127), 0x278 (0..255) (rules-44 §1.2).
-    vol: [u8; 3],
-    black_box: bool,
     /// Office-tree prices of the last `Command::OfficeTree` (rules-04 §2), per person slot.
     prices: Vec<u32>,
     bribe: u32,
@@ -1218,8 +1199,26 @@ pub struct Game {
     /// Church wedding progress inside one sim command (rules-15 §7.1): 1 = portal and priest shown, 2 = the
     /// vows were asked, 3 = a human canon said he has no objection. Back to 0 when the command commits.
     church: u8,
-    /// the player's cash at the point a pending turn-end question was reached (the bill paid): the banner shows it
-    pending_cash: Option<i32>,
+    /// (human, rival) drawn when the Bewerbung window opened (rules-64 §2)
+    apply_rivals: Vec<(u8, u8)>,
+    /// Persons as they were before the committed command (set while its events are reported).
+    before: Option<Vec<Person>>,
+    /// A person shown as before an election or dismissal until its scene has left the screen: (person, as before,
+    /// the scene). Without it the banner and the candidate lines would show the result before the vote.
+    held: Vec<(usize, Person, Held)>,
+    scroll: ReportScroll,
+    /// Save slot whose name is being typed (the text goes to `child_name`).
+    save_edit: Option<u8>,
+    pending: Option<Pending>,
+    amount: u32,
+    turn_end: TurnEnd,
+    timers: Timers,
+    cfg: Cfg,
+}
+
+/// The turn-end report window state while its questions are asked.
+#[derive(Default)]
+struct TurnEnd {
     /// The turn-end report window so far while its questions are asked (rules-63 §2, rules-13): the lines shown and
     /// the answered menus (`RAW` lines). The original prints the whole turn end into one window; each window here
     /// starts with this and continues at its end.
@@ -1230,31 +1229,57 @@ pub struct Game {
     report_menu: Option<(Vec<u8>, Vec<Vec<u8>>)>,
     /// `report` runs for the turn-end lines shown before a question (`Choices::show`), the turn end goes on
     reporting_early: bool,
-    /// (human, rival) drawn when the Bewerbung window opened (rules-64 §2)
-    apply_rivals: Vec<(u8, u8)>,
-    /// (report window identity, cash): the turn-end report's banner cash (`TurnEndCash`)
-    turn_cash: Option<(usize, i32)>,
-    /// Persons as they were before the committed command (set while its events are reported).
-    before: Option<Vec<Person>>,
-    /// A person shown as before an election or dismissal until its scene has left the screen: (person, as before,
-    /// the scene). Without it the banner and the candidate lines would show the result before the vote.
-    held: Vec<(usize, Person, Held)>,
     /// events of the pending command already shown before its question (`Choices::show`)
     early_shown: usize,
     /// (person, title) awarded among the events shown before a question: the original draws the "Ereignisse"
     /// banner after the title award, the first thing of the settlement (rules-19 §4 step 1, formats §9.1 `%1N1`;
     /// live A/B 2026-11-22: "Bürger anna" from the citizen certificate on), while our state is still the old one
     early_title: Option<(usize, u8)>,
+    /// the player's cash at the point a pending turn-end question was reached (the bill paid): the banner shows it
+    pending_cash: Option<i32>,
+    /// (report window identity, cash): the turn-end report's banner cash (`TurnEndCash`)
+    turn_cash: Option<(usize, i32)>,
+}
+
+/// Running times of the screen, in ms.
+#[derive(Default)]
+struct Timers {
+    /// time the front court popup has been shown (figure animation), see `court_len`
+    court: u32,
+    /// Running time of the screen, for idle animations (map flags).
+    clock: u32,
+    /// Time on the current scene box and its key (popups, boxes left), for `$<n>T` boxes.
+    scene: Clock<(usize, usize)>,
+    /// Length of the speech started last.
+    speech: u32,
+    /// Time since the current question appeared (drives the auctioneer's hammer frames).
+    ask: u32,
     /// The cradle stays until the second baby sound has ended (rules-19 §2.1 step 10), ms left.
-    cry_ms: u32,
-    scroll: ReportScroll,
-    scroll_ms: u32,
+    cry: u32,
     /// Time in the current click wait and the wait it belongs to (see `wait_key`): the wheel cursor's clock.
-    wait_ms: (u32, Option<(usize, usize)>),
-    /// Save slot whose name is being typed (the text goes to `child_name`).
-    save_edit: Option<u8>,
-    pending: Option<Pending>,
-    amount: u32,
+    wait: Clock<Option<(usize, usize)>>,
+    scroll: u32,
+}
+
+/// The CONFIG.DAT bytes the game screen mirrors.
+struct Cfg {
+    /// Option flag dword (CONFIG.DAT 0x17D), volume bars 0..=16, speech, film size, scrolling.
+    opts: u32,
+    /// Digital, music and speech volume as CONFIG.DAT stores them: 0x194, 0x195 (0..127), 0x278 (0..255) (rules-44 §1.2).
+    vol: [u8; 3],
+    /// Text speed 0..5 (CONFIG.DAT 0x0F3, rules-43 §2): the report scroll step `SCROLL_STEPS[speed]`.
+    text_speed: u8,
+    /// Config bytes the turn flow reads (§9.2, §9.3): end-turn flags `0x17D`, announce `0x17E`.
+    end: u8,
+    announce: bool,
+    black_box: bool,
+}
+
+/// A running time and the thing it is timing.
+#[derive(Default)]
+struct Clock<K> {
+    ms: u32,
+    key: K,
 }
 
 /// Ours: a human's year in the ledger. `branches`: (city, sales revenue, wages + means + transport) per branch.
@@ -1386,39 +1411,27 @@ impl Game {
             reveal: None,
             revealed: None,
             disaster: 0,
-            court_ms: 0,
-            clock_ms: 0,
-            scene_ms: (0, (0, 0)),
-            speech_ms: 0,
-            ask_ms: 0,
             court_len: 0,
             skip_lot: None,
-            cfg_end: cfg(0x17D, 0xFF),
-            text_speed: cfg(0xF3, 2).min(5),
-            cfg_announce: cfg(0x17E, 0xFF) & 1 != 0,
-            opts: u32::from_le_bytes([cfg(0x17D, 0xFF), cfg(0x17E, 0xFF), cfg(0x17F, 0xFF), cfg(0x180, 0xFF)]),
-            vol: [cfg(0x194, 127), cfg(0x195, 127), cfg(0x278, 175)],
-            black_box: cfg(0x273, 0) != 0,
             prices: vec![],
             bribe: 0,
             child_name: vec![],
             cradles: vec![],
             church: 0,
-            pending_cash: None,
-            window: vec![],
-            continued: None,
-            report_menu: None,
-            reporting_early: false,
             apply_rivals: vec![],
-            turn_cash: None,
             before: None,
             held: vec![],
-            early_shown: 0,
-            early_title: None,
-            cry_ms: 0,
             scroll: ReportScroll::default(),
-            scroll_ms: 0,
-            wait_ms: (0, None),
+            turn_end: TurnEnd::default(),
+            timers: Timers::default(),
+            cfg: Cfg {
+                opts: u32::from_le_bytes([cfg(0x17D, 0xFF), cfg(0x17E, 0xFF), cfg(0x17F, 0xFF), cfg(0x180, 0xFF)]),
+                vol: [cfg(0x194, 127), cfg(0x195, 127), cfg(0x278, 175)],
+                text_speed: cfg(0xF3, 2).min(5),
+                end: cfg(0x17D, 0xFF),
+                announce: cfg(0x17E, 0xFF) & 1 != 0,
+                black_box: cfg(0x273, 0) != 0,
+            },
             save_edit: None,
             pending: None,
             amount: 0,
@@ -1468,7 +1481,7 @@ impl Game {
             let mut answers = answers;
             answers.resize(last, 0);
             self.pending = Some(Pending { cmd, answers, ask });
-            self.ask_ms = 0;
+            self.timers.ask = 0;
             return;
         }
         match r {
@@ -1478,9 +1491,9 @@ impl Game {
                     self.report_year = Some(y0);
                 }
                 // the turn-end windows already shown before a question (`Choices::show`) are not shown again
-                self.pending_cash = None;
-                let n = std::mem::take(&mut self.early_shown).min(ev.len());
-                self.early_title = None;
+                self.turn_end.pending_cash = None;
+                let n = std::mem::take(&mut self.turn_end.early_shown).min(ev.len());
+                self.turn_end.early_title = None;
                 ev.drain(..n);
                 self.before = Some(old.persons);
                 self.report(assets, ev, ch.log);
@@ -1493,21 +1506,21 @@ impl Game {
                     // replay is still in the uncommitted state
                     let upto = ch.early.iter().position(|e| matches!(e, SimEvent::Battle { .. })).unwrap_or(ch.early.len());
                     let mut early_popups = 0;
-                    if upto > self.early_shown {
-                        let new: Vec<SimEvent> = ch.early[self.early_shown..upto].to_vec();
+                    if upto > self.turn_end.early_shown {
+                        let new: Vec<SimEvent> = ch.early[self.turn_end.early_shown..upto].to_vec();
                         if let Some(c) = new.iter().rev().find_map(|e| match *e {
                             SimEvent::Bill { cash, .. } | SimEvent::TurnEndCash { cash, .. } => Some(cash),
                             _ => None,
                         }) {
-                            self.pending_cash = Some(c);
+                            self.turn_end.pending_cash = Some(c);
                         }
-                        self.early_shown = upto;
-                        self.early_title = new.iter().rev().find_map(|e| if let SimEvent::Title { person, title, .. } = e { Some((*person as usize, *title)) } else { None }).or(self.early_title);
+                        self.turn_end.early_shown = upto;
+                        self.turn_end.early_title = new.iter().rev().find_map(|e| if let SimEvent::Title { person, title, .. } = e { Some((*person as usize, *title)) } else { None }).or(self.turn_end.early_title);
                         // they go before whatever was already waiting, in their own order
                         let waiting: Vec<Popup> = self.popups.drain(..).collect();
-                        self.reporting_early = true;
+                        self.turn_end.reporting_early = true;
                         self.report(assets, new, vec![]);
-                        self.reporting_early = false;
+                        self.turn_end.reporting_early = false;
                         early_popups = self.popups.len();
                         self.popups.extend(waiting);
                     }
@@ -1517,7 +1530,7 @@ impl Game {
                         // after the turn-end windows shown just before it
                         self.popups.insert(early_popups, Popup::Battle(Box::new(v)));
                         self.pending = Some(Pending { cmd, answers, ask: q.0 });
-                        self.ask_ms = 0;
+                        self.timers.ask = 0;
                         return;
                     }
                     if let Ask::Vote { elector, ref candidates, for_, loc, seat, religion, ref rivals, privileged, ref votes } = q.0 {
@@ -1530,7 +1543,7 @@ impl Game {
                             None => self.popups.push_back(Popup::Election(Box::new(view))),
                         }
                         self.pending = Some(Pending { cmd, answers, ask: q.0 });
-                        self.ask_ms = 0;
+                        self.timers.ask = 0;
                         return;
                     }
                     if let Ask::OccupyCastle { attacker, defender, verdict, .. } = q.0 {
@@ -1554,7 +1567,7 @@ impl Game {
                             }
                         }
                         self.pending = Some(Pending { cmd, answers, ask: q.0 });
-                        self.ask_ms = 0;
+                        self.timers.ask = 0;
                         return;
                     }
                     if let Ask::PreFight { lines, q: pq, frames, .. } = &q.0 {
@@ -1592,7 +1605,7 @@ impl Game {
                                 return self.run_cmd(assets, cmd, answers);
                             }
                             self.pending = Some(Pending { cmd, answers, ask: q.0 });
-                            self.ask_ms = 0;
+                            self.timers.ask = 0;
                             return;
                         }
                         self.page = page;
@@ -1620,7 +1633,7 @@ impl Game {
                         self.sounds.push(0x4B); // the hammer blow (rules-25 §1.3)
                     }
                     self.pending = Some(Pending { cmd, answers, ask: q.0 });
-                    self.ask_ms = 0;
+                    self.timers.ask = 0;
                     // rules-18 §4, §10: the plea starts at entry 7, the sentence at entry 2
                     self.amount = match self.pending.as_ref().map(|p| &p.ask) {
                         Some(Ask::Plea) => 7,
@@ -1863,7 +1876,7 @@ impl Game {
 
     /// Writes the options back into CONFIG.DAT (`0x421A0`, rules-44 §1): option dword, text speed, volumes, film size.
     fn store_config(&self, assets: &Assets) {
-        let (opts, speed, vol, film) = (self.opts, self.text_speed, self.vol, self.black_box as u8);
+        let (opts, speed, vol, film) = (self.cfg.opts, self.cfg.text_speed, self.cfg.vol, self.cfg.black_box as u8);
         if let Err(e) = assets.write_config(|raw| {
             raw[0x17D..0x181].copy_from_slice(&opts.to_le_bytes());
             raw[0xF3] = speed;
@@ -2026,7 +2039,7 @@ impl Game {
     /// The title index of `p` as the screen shows it: a title awarded among the turn-end events shown before an open
     /// question counts already (`early_title`), else the held or current person's.
     fn title_of(&self, p: usize) -> usize {
-        self.early_title.filter(|e| e.0 == p).map_or(self.shown(p).title() as usize, |e| e.1 as usize)
+        self.turn_end.early_title.filter(|e| e.0 == p).map_or(self.shown(p).title() as usize, |e| e.1 as usize)
     }
 
     /// First name: the player's typed name, or the EXE table entry of a computer person.
@@ -2214,7 +2227,7 @@ impl Game {
             self.scroll = ReportScroll { s: 0, target: 0, bottom: 12 + 24 * ((h - 12) / 24), key };
             // a window that goes on from an earlier one of the same turn end opens where that one ended and lets the
             // next window of lines in from there
-            if let Some((k, n)) = self.continued
+            if let Some((k, n)) = self.turn_end.continued
                 && k == key
                 && let Some(Popup::Report(lines)) = self.popups.front()
             {
@@ -2455,7 +2468,7 @@ impl Game {
     /// Battle result window: "^ Nach einer langen Schlacht... _" and the outcome text.
     /// The live battle view of a first tactic question, with the intro captions of a castle/camp attack.
     fn battle_view(&self, assets: &Assets, q: &Ask, at: usize) -> battle::BattleView {
-        let mut v = battle::BattleView::from_ask(assets, q, at, self.cfg_end & 0x10 != 0);
+        let mut v = battle::BattleView::from_ask(assets, q, at, self.cfg.end & 0x10 != 0);
         if let Ask::BattleIntro { code, intro, .. } = q {
             v.set_captions(self.battle_captions(assets, *code, *intro));
         }
@@ -2709,8 +2722,8 @@ impl Game {
         let cash = match self.popups.front() {
             Some(Popup::Bill(_, c)) => *c,
             // a turn-end question is open: the cash after the bill, not the cash before the turn end (playtest report)
-            _ if self.pending.is_some() && self.pending_cash.is_some() => self.pending_cash.unwrap(),
-            Some(p @ Popup::Report(_)) if self.turn_cash.is_some_and(|(k, _)| k == Self::report_key(p)) => self.turn_cash.unwrap().1,
+            _ if self.pending.is_some() && self.turn_end.pending_cash.is_some() => self.turn_end.pending_cash.unwrap(),
+            Some(p @ Popup::Report(_)) if self.turn_end.turn_cash.is_some_and(|(k, _)| k == Self::report_key(p)) => self.turn_end.turn_cash.unwrap().1,
             _ => self.st.persons[h].cash(),
         };
         // thousands dotted like every %d (live A/B: "50.000.000 Taler")
@@ -2797,9 +2810,9 @@ impl Game {
             f.bind(assets.text(addr::JA), Action::EndTurn).bind(assets.text(addr::NEIN), Action::Close);
             return Some(f.popup(assets, 100, 440, None));
         }
-        if self.cfg_end & 0x20 != 0 {
+        if self.cfg.end & 0x20 != 0 {
             Some(Self::yes_no(assets, assets.text(addr::END_TURN), [160, 160, 320, 160], Action::EndTurn))
-        } else if self.cfg_end & 0x10 != 0 && self.unvisited {
+        } else if self.cfg.end & 0x10 != 0 && self.unvisited {
             Some(Self::yes_no(assets, assets.text(addr::NOT_VISITED), [140, 160, 360, 160], Action::EndTurn))
         } else {
             None
@@ -3134,18 +3147,18 @@ impl Game {
             Action::Opt(o, m) => {
                 match o {
                     Opt::Flag(bit) => {
-                        self.opts ^= bit;
-                        (self.cfg_end, self.cfg_announce) = (self.opts as u8, self.opts & 0x100 != 0);
+                        self.cfg.opts ^= bit;
+                        (self.cfg.end, self.cfg.announce) = (self.cfg.opts as u8, self.cfg.opts & 0x100 != 0);
                     }
                     // steps of 8, clamped at 0 and the top (rules-44 §1.2)
                     Opt::Vol(i, d) => {
-                        let (v, top) = (self.vol[i], if i == 2 { 255 } else { 127 });
-                        self.vol[i] = if d < 0 { v.saturating_sub(8) } else if v >= top - 8 { top } else { v + 8 };
+                        let (v, top) = (self.cfg.vol[i], if i == 2 { 255 } else { 127 });
+                        self.cfg.vol[i] = if d < 0 { v.saturating_sub(8) } else if v >= top - 8 { top } else { v + 8 };
                     }
                     // Sprachausgabe is bit 0x80 of the option dword (rules-44 §1.2)
-                    Opt::Voice => self.opts ^= 0x80,
-                    Opt::Film => self.black_box = !self.black_box,
-                    Opt::Scroll => self.text_speed = (self.text_speed + 1) % 6,
+                    Opt::Voice => self.cfg.opts ^= 0x80,
+                    Opt::Film => self.cfg.black_box = !self.cfg.black_box,
+                    Opt::Scroll => self.cfg.text_speed = (self.cfg.text_speed + 1) % 6,
                     Opt::Pref(k) => {
                         let mut p = ctx.assets.prefs.borrow_mut();
                         match k {
@@ -3224,12 +3237,12 @@ impl Game {
                     self.church_after(ctx.assets, &ask, v);
                     // a menu printed into the report window (gifts, sub-plots) stays there, the reaction prints right
                     // under it (rules-63 §2, rules-13)
-                    if let Some((src, items)) = self.report_menu.take() {
+                    if let Some((src, items)) = self.turn_end.report_menu.take() {
                         // the chosen gem stays lit (live A/B 2026-11-22); inline menus answer bullet k with Answer(k)
-                        self.window.push(raw_line(&answered(&src, &items), Some(v as usize)));
+                        self.turn_end.window.push(raw_line(&answered(&src, &items), Some(v as usize)));
                         // the siege goes on (0x9F69D) or is dissolved (0x9F673), printed under the answer (rules-21 §2.2)
                         if let Ask::ContinueSiege { .. } = ask {
-                            self.window.push(raw_line(&ctx.assets.text(if v == 0 { 0x9F69D } else { 0x9F673 }), None));
+                            self.turn_end.window.push(raw_line(&ctx.assets.text(if v == 0 { 0x9F69D } else { 0x9F673 }), None));
                         }
                     }
                     self.run_cmd(ctx.assets, cmd, answers);
@@ -3420,8 +3433,8 @@ impl Game {
         }
         // rules-42 §8: the auctioneer's frames (one BIOS tick each), 200 ms after the second blow, the blow's speech,
         // then the menu wait: 1.5 s after a tick with frames, else 2.0 s
-        let anim = frames * 55 + if blow { u32::from(hammer == 2) * 200 + self.speech_ms } else { 0 };
-        if self.ask_ms >= anim + if frames > 0 { 1500 } else { 2000 } {
+        let anim = frames * 55 + if blow { u32::from(hammer == 2) * 200 + self.timers.speech } else { 0 };
+        if self.timers.ask >= anim + if frames > 0 { 1500 } else { 2000 } {
             return Some(self.act(Action::Answer(0), ctx));
         }
         Some(Next::Stay)
@@ -3789,7 +3802,7 @@ impl Game {
 impl Screen for Game {
     fn update(&mut self, ctx: &mut Ctx, input: &Input, dt_ms: u32) -> Next {
         self.release_held();
-        ctx.audio.set_volumes(self.vol[1], self.vol[0]);
+        ctx.audio.set_volumes(self.cfg.vol[1], self.cfg.vol[0]);
         self.scroll_sync(ctx.assets);
         let click = input.events.iter().find_map(|e| if let Event::Left(x, y) = e { Some((*x, *y)) } else { None });
         // ours (`prefs.tooltips`): the rest time of the pointer, restarted by a move or any input
@@ -3807,13 +3820,13 @@ impl Screen for Game {
             self.hover.1 = true;
         }
         if self.scroll.s < self.scroll.target {
-            self.scroll_ms += dt_ms;
-            while self.scroll_ms >= SCROLL_MS && self.scroll.s < self.scroll.target {
-                self.scroll_ms -= SCROLL_MS;
-                self.scroll.s = (self.scroll.s + SCROLL_STEPS[self.text_speed as usize]).min(self.scroll.target);
+            self.timers.scroll += dt_ms;
+            while self.timers.scroll >= SCROLL_MS && self.scroll.s < self.scroll.target {
+                self.timers.scroll -= SCROLL_MS;
+                self.scroll.s = (self.scroll.s + SCROLL_STEPS[self.cfg.text_speed as usize]).min(self.scroll.target);
             }
         } else {
-            self.scroll_ms = 0;
+            self.timers.scroll = 0;
         }
         // Erträge: one harvest line per produced good, 1.5 s each, a key or right click skips it (rules-50 §3)
         if let Some(Popup::Ertraege(prod, _, given)) = self.popups.front() {
@@ -3828,10 +3841,10 @@ impl Screen for Game {
             }
         }
         let key = self.wait_key();
-        self.wait_ms = if key == self.wait_ms.1 { (self.wait_ms.0 + dt_ms, key) } else { (0, key) };
-        if self.cry_ms > 0 {
-            self.cry_ms = self.cry_ms.saturating_sub(dt_ms);
-            if self.cry_ms == 0 {
+        self.timers.wait = Clock { ms: if key == self.timers.wait.key { self.timers.wait.ms + dt_ms } else { 0 }, key };
+        if self.timers.cry > 0 {
+            self.timers.cry = self.timers.cry.saturating_sub(dt_ms);
+            if self.timers.cry == 0 {
                 self.cradle_done(ctx.assets);
             }
         }
@@ -3861,8 +3874,8 @@ impl Screen for Game {
             }
             return Next::Stay;
         }
-        self.ask_ms += dt_ms;
-        self.clock_ms = self.clock_ms.wrapping_add(dt_ms);
+        self.timers.ask += dt_ms;
+        self.timers.clock = self.timers.clock.wrapping_add(dt_ms);
         for d in &mut self.fx_due {
             d.0 = d.0.saturating_sub(dt_ms);
         }
@@ -3870,24 +3883,24 @@ impl Screen for Game {
         self.fx_due.retain(|d| d.0 > 0);
         if matches!(self.popups.front(), Some(Popup::Court { .. })) {
             if self.court_len != self.popups.len() {
-                (self.court_len, self.court_ms) = (self.popups.len(), 0);
+                (self.court_len, self.timers.court) = (self.popups.len(), 0);
             }
-            self.court_ms += dt_ms;
+            self.timers.court += dt_ms;
         }
         if let Some(Popup::Election(el)) = self.popups.front_mut() {
             el.ms += dt_ms;
-            self.scene_ms.0 += dt_ms;
+            self.timers.scene.ms += dt_ms;
             if el.steps.get(el.pos).is_some_and(|st| st.timed) && el.ms >= Elect::TIMEOUT_MS && !el.advance() {
                 self.popups.pop_front();
             }
         }
         if let Some(Popup::Scene { boxes, .. } | Popup::Court { boxes, .. }) = self.popups.front() {
             let key = (self.popups.len(), boxes.len());
-            if self.scene_ms.1 != key {
-                self.scene_ms = (0, key);
+            if self.timers.scene.key != key {
+                self.timers.scene = Clock { ms: 0, key };
             }
-            self.scene_ms.0 += dt_ms;
-            if hold_of(&boxes[0].1).is_some_and(|h| self.scene_ms.0 >= h.ms(self.speech_ms))
+            self.timers.scene.ms += dt_ms;
+            if hold_of(&boxes[0].1).is_some_and(|h| self.timers.scene.ms >= h.ms(self.timers.speech))
                 && let Some(Popup::Scene { boxes, .. } | Popup::Court { boxes, .. }) = self.popups.front_mut()
             {
                 boxes.remove(0);
@@ -3931,7 +3944,7 @@ impl Screen for Game {
             }
         }
         let want = match self.popups.front() {
-            _ if self.opts & 0x80 == 0 => None,
+            _ if self.cfg.opts & 0x80 == 0 => None,
             Some(Popup::Scene { boxes, .. } | Popup::Court { boxes, .. }) => speech_of(&boxes[0].1).map(|n| (boxes.len(), n)),
             Some(Popup::Choice { src, .. } | Popup::Award(src)) => speech_of(src).map(|n| (src.len(), n)),
             _ => None,
@@ -3943,11 +3956,11 @@ impl Screen for Game {
                 // the duel raises the speech gain by a tenth (rules-25 §2)
                 let duel = self.popups.iter().any(|p| matches!(p, Popup::Scene { pic: 0xD1, .. } | Popup::Court { pic: 0xD9..=0xE4, .. }));
                 // the default speech level 175 is the EXE's 160 %, one bar step (16) is 8 (rules-25 §2, rules-44 §1.2)
-                let v = (SPEECH_GAIN as i32 + (self.vol[2] as i32 - 175) / 2).clamp(0, 255) as u32;
-                self.speech_ms = wav_ms(&w);
+                let v = (SPEECH_GAIN as i32 + (self.cfg.vol[2] as i32 - 175) / 2).clamp(0, 255) as u32;
+                self.timers.speech = wav_ms(&w);
                 ctx.audio.play_wav(speech_gain(w, if duel { (v * 11 / 10).min(255) } else { v }));
             } else {
-                self.speech_ms = 0;
+                self.timers.speech = 0;
             }
             // the cradle starts the first baby sound together with the narration (rules-19 §2.1 step 6)
             if let Some(Popup::Choice { menu: Some(Menu::Naming(slot)), .. }) = self.popups.front()
@@ -4093,7 +4106,7 @@ impl Screen for Game {
             }
             if let Some(Popup::Choice { menu: Some(Menu::Naming(slot)), .. }) = self.popups.front() {
                 let slot = *slot;
-                if self.cry_ms > 0 {
+                if self.timers.cry > 0 {
                     continue;
                 }
                 match *e {
@@ -4107,7 +4120,7 @@ impl Screen for Game {
                         if let Some(k) = self.cradles.iter().position(|c| c.0 == slot) {
                             let [x, r] = self.cradles.remove(k).2;
                             if let Some(w) = ctx.assets.speech_wav(&format!("{:07}", 14 + (x + 1 + r) % 5)) {
-                                self.cry_ms = wav_ms(&w).max(1);
+                                self.timers.cry = wav_ms(&w).max(1);
                                 ctx.audio.play_wav(w);
                                 continue;
                             }
@@ -4296,8 +4309,8 @@ impl Screen for Game {
             }
         }
         // the wheel of wait_click: 16 frames, one per BIOS tick (~55 ms), restarted by every wait (rules-41 §3)
-        match (c, self.wait_ms.1) {
-            (Some(_), Some(_)) => Some(Cursor::Wheel((self.wait_ms.0 / 55 % 16) as u8)),
+        match (c, self.timers.wait.key) {
+            (Some(_), Some(_)) => Some(Cursor::Wheel((self.timers.wait.ms / 55 % 16) as u8)),
             _ => c,
         }
     }
@@ -4392,7 +4405,7 @@ impl Game {
                     let clip = [196, 28, 413, 192];
                     frame.blit_clip(&assets.icon(bank)[0], 0, 0, false, false, clip);
                     if let Some(Ask::AuctionTick { strip, fresh, .. }) = self.pending.as_ref().map(|q| &q.ask) {
-                        let mut budget = self.ask_ms as usize / 55;
+                        let mut budget = self.timers.ask as usize / 55;
                         for (n, &(sb, a, b)) in strip.iter().enumerate() {
                             let bank = assets.icon(sb);
                             for k in a..b {
@@ -4435,7 +4448,7 @@ impl Game {
             Some(p @ Popup::Court { pic, figures, anim, .. }) => {
                 frame.blit(&assets.icon(*pic)[0], 0, 0);
                 let per = Self::frame_ms(*pic, *anim);
-                let step = anim.map_or(0, |(a, b)| (a + (self.court_ms / per) as usize).min(b));
+                let step = anim.map_or(0, |(a, b)| (a + (self.timers.court / per) as usize).min(b));
                 for &(icon, x, y) in figures {
                     let bank = assets.icon(icon);
                     // bank frames after 0 are deltas over the figure's full frame 0 (their opaque parts are small), played in
@@ -4464,7 +4477,7 @@ impl Game {
                 return Some(Cursor::Arrow);
             }
             Some(p @ Popup::Election(el)) => {
-                el.draw(frame, assets, self.scene_ms.0 / 10, mouse);
+                el.draw(frame, assets, self.timers.scene.ms / 10, mouse);
                 if assets.prefs.borrow().skip_trial && self.skippable(p) {
                     Self::draw_hint(frame, assets, assets.prefs.borrow().tr("Leertaste: überspringen", "Space: skip"));
                 }
@@ -4808,7 +4821,7 @@ impl Game {
             if let Popup::Choice { menu: Some(Menu::Music), .. } = p {
                 // Volume bars (live A/B 2026-11-14): a black 128 x 15 box every 24 px, the red fill 9 px high from its
                 // left edge, one pixel per level 0..127; the speech bar shows its level halved (rules-44 §1.2)
-                for (i, &v) in self.vol.iter().enumerate() {
+                for (i, &v) in self.cfg.vol.iter().enumerate() {
                     let y = 183 + 24 * i as i32;
                     frame.fill_rgb([300, y, 128, 15], [0, 0, 0]);
                     let v = if i == 2 { v as i32 / 2 } else { v as i32 };

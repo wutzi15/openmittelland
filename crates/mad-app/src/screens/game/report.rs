@@ -117,7 +117,7 @@ impl Game {
             if let Popup::Report(l) | Popup::YearReport(l) = p
                 && !before.contains(&Self::report_key(p))
             {
-                let skip = self.continued.filter(|c| c.0 == Self::report_key(p)).map_or(0, |c| c.1);
+                let skip = self.turn_end.continued.filter(|c| c.0 == Self::report_key(p)).map_or(0, |c| c.1);
                 new.extend(l.iter().skip(skip).filter(|l| !l.starts_with(RAW)).map(|l| (year, l.trim_matches([NL, HALF]).to_string())));
             }
         }
@@ -232,10 +232,10 @@ impl Game {
             if self.popups.len() > n && i < before.len() {
                 let mut lines: Vec<String> = ev[flushed..=i].iter().filter(|e| !matches!(e, SimEvent::Election { .. } | SimEvent::Dismissed { .. } | SimEvent::Divine { .. } | SimEvent::Tornado { .. } | SimEvent::Insulted { .. })).filter_map(|e| self.describe(assets, e)).collect();
                 // the window of an answered menu goes on here, before the scene (as `turn_lines` below)
-                if flushed == 0 && !self.window.is_empty() && !lines.is_empty() {
-                    let prefix = self.window.len();
-                    lines.splice(0..0, self.window.drain(..));
-                    self.continued = Some((lines.as_ptr() as usize, prefix));
+                if flushed == 0 && !self.turn_end.window.is_empty() && !lines.is_empty() {
+                    let prefix = self.turn_end.window.len();
+                    lines.splice(0..0, self.turn_end.window.drain(..));
+                    self.turn_end.continued = Some((lines.as_ptr() as usize, prefix));
                 }
                 if !lines.is_empty() {
                     self.popups.insert(n, Popup::Report(lines));
@@ -260,27 +260,27 @@ impl Game {
         if year_end { world_lines.extend(asked) } else { turn_lines.extend(asked) }
         // the turn-end window goes on with what it showed before a question, menus included (rules-63 §2: the
         // reaction under the menu; rules-13); it ends with the turn end
-        let prefix = self.window.len();
-        turn_lines.splice(0..0, self.window.iter().cloned());
-        if self.reporting_early {
-            self.window = turn_lines.clone();
+        let prefix = self.turn_end.window.len();
+        turn_lines.splice(0..0, self.turn_end.window.iter().cloned());
+        if self.turn_end.reporting_early {
+            self.turn_end.window = turn_lines.clone();
         } else {
-            self.window.clear();
+            self.turn_end.window.clear();
         }
-        if self.reporting_early && turn_lines.len() == prefix {
+        if self.turn_end.reporting_early && turn_lines.len() == prefix {
             turn_lines.clear();
         }
         if prefix > 0 && !turn_lines.is_empty() {
-            self.continued = Some((turn_lines.as_ptr() as usize, prefix));
+            self.turn_end.continued = Some((turn_lines.as_ptr() as usize, prefix));
         }
         if !turn_lines.is_empty() {
             // its banner shows the cash at the end of the turn-end settlement, not after the year end
             if let Some(&SimEvent::TurnEndCash { cash, .. }) = rest[..cut].iter().rev().find(|e| matches!(e, SimEvent::TurnEndCash { .. })) {
-                self.turn_cash = Some((turn_lines.as_ptr() as usize, cash));
+                self.turn_end.turn_cash = Some((turn_lines.as_ptr() as usize, cash));
             }
             self.popups.push_back(Popup::Report(turn_lines));
         } else if let Some(&SimEvent::Bill { cash, .. }) = ev.iter().find(|e| matches!(e, SimEvent::Bill { .. }))
-            && !self.reporting_early
+            && !self.turn_end.reporting_early
             && self.popups.iter().skip(n0).all(|p| matches!(p, Popup::Bill(..)))
         {
             // rules-19 §4 step 6: nothing was printed since the bill, line 4, centred (live capture ye1)
@@ -311,7 +311,7 @@ impl Game {
         if *year > 1600 && self.st.persons[*person as usize].human() {
             self.ledger_record(*person, *year - 1, after);
         }
-        if self.cfg_announce {
+        if self.cfg.announce {
             let src = assets.text(addr::NEXT_PLAYER);
             let src = subst(&src, b"%1N1", &t(&self.person_name(*person)));
             self.popups.push_back(Popup::NextPlayer(subst(&src, b"%1N4", &t(&self.rank(*person as usize)))));

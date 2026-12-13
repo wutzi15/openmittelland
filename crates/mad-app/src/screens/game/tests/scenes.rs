@@ -124,7 +124,7 @@ fn real_event_scenes() {
     shot(&g, &assets, "scene_court_verdict");
     g.popups.pop_front();
     assert!(matches!(g.popups.front(), Some(Popup::Court { anim: Some((100, 133)), .. })));
-    g.court_ms = 1800;
+    g.timers.court = 1800;
     shot(&g, &assets, "scene_court_anim");
     g.popups.clear();
     for (name, ask) in [
@@ -138,7 +138,7 @@ fn real_event_scenes() {
     }
     for (name, ms) in [("auction_rest", 0), ("auction_hammer", 300)] {
         g.pending = Some(Pending { cmd: None, answers: vec![], ask: Ask::AuctionTick { lot: 0, price: 100, high: Some(1), pic: 0x160, strip: vec![(0xD6, 1, 19)], fresh: 0, blow: false, hammer: 0 } });
-        g.ask_ms = ms;
+        g.timers.ask = ms;
         g.open(&assets, Menu::Question);
         shot(&g, &assets, name);
         g.popups.clear();
@@ -167,7 +167,7 @@ fn real_event_scenes() {
     g.popups.pop_front();
     shot(&g, &assets, "scene_court_witness_charge");
     g.popups.pop_front();
-    g.court_ms = 1000;
+    g.timers.court = 1000;
     shot(&g, &assets, "scene_court_witness");
     g.popups.clear();
     // rules-19 §4: lines before a scene are flushed ahead of it, lines after it come last
@@ -182,7 +182,7 @@ fn real_event_scenes() {
     shot(&g, &assets, "scene_duel_open");
     g.popups.pop_front();
     assert!(matches!(g.popups.front(), Some(Popup::Court { boxes, anim: Some((0, 104)), .. }) if boxes.len() == 1));
-    g.court_ms = 2000;
+    g.timers.court = 2000;
     shot(&g, &assets, "scene_duel_fight");
     g.popups.pop_front();
     assert!(matches!(g.popups.front(), Some(Popup::Scene { pic: 0xD1, boxes }) if boxes.len() == 3));
@@ -190,7 +190,7 @@ fn real_event_scenes() {
     shot(&g, &assets, "scene_duel");
     g.popups.pop_front();
     assert!(matches!(g.popups.front(), Some(Popup::Court { anim: Some((0, 18)), boxes, .. }) if boxes.len() == 2));
-    g.court_ms = 1500;
+    g.timers.court = 1500;
     shot(&g, &assets, "scene_duel_result");
     g.popups.clear();
     g.report(&assets, vec![SimEvent::Disaster { city: 3, kind: 1, variant: 1, lost: 321, adj: 2 }, SimEvent::DisasterBranches { person: h, goods: true }, SimEvent::DisasterInsured { person: h, loss: 4000 }], vec![]);

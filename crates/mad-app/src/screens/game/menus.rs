@@ -469,7 +469,7 @@ impl Game {
                 let slot = 1 + 4 * assets.font.advance[b'M' as usize]; // our advances already include the 1 px spacing
                 for (label, bit) in ROWS {
                     let tog = Action::Opt(Opt::Flag(bit), m);
-                    let value = [&[crate::text::PAD_MARK, slot][..], &t(if self.opts & bit != 0 { "Ein" } else { "Aus" })].concat();
+                    let value = [&[crate::text::PAD_MARK, slot][..], &t(if self.cfg.opts & bit != 0 { "Ein" } else { "Aus" })].concat();
                     f.bullet(&t(label), tog.clone()).raw(b"$E$R").item(value, tog).raw(b"$N$|");
                 }
                 // ours: the modern options, and the undo of the last turn end while one is kept (also key `u` in the Kontor)
@@ -724,7 +724,7 @@ impl Game {
                     // pixel margins from the A/B capture (6 px margin steps land 2-3 px off)
                     f.raw(b"$|$266]$R").txt(name).raw(b"$E$|$158[$L").item(t("-"), Action::Opt(Opt::Vol(i, -1), m)).raw(b"$E$|$314[$L").item(t("+"), Action::Opt(Opt::Vol(i, 1), m)).raw(b"$E$|$N");
                 }
-                f.raw(b"$C$Z").txt("Sprachausgabe: ").item(t(if self.opts & 0x80 != 0 { "Ein" } else { "Aus" }), Action::Opt(Opt::Voice, m)).raw(b"$E$|$N$C");
+                f.raw(b"$C$Z").txt("Sprachausgabe: ").item(t(if self.cfg.opts & 0x80 != 0 { "Ein" } else { "Aus" }), Action::Opt(Opt::Voice, m)).raw(b"$E$|$N$C");
                 f.item(t("Soundcheck"), Action::Text(0xBA160)).raw(b"$N").item(t("Soundkarten..."), Action::Nothing).raw(b"$N");
                 self.popups.push_back(f.popup_at([120, 120, 400, 240]).with_menu(m));
                 return;
@@ -736,9 +736,9 @@ impl Game {
                     let on = assets.hicolor == (k == 1);
                     f.item(t(name), Action::Nothing).raw(b"$E$R").raw(if on { b"\x0F" } else { b"\x0E" }).raw(b"$N$L");
                 }
-                f.raw(b"$Z$C").txt("Filmgröße: ").item(t(if self.black_box { "Blackbox" } else { "Lichtspielhaus" }), Action::Opt(Opt::Film, m)).raw(b"$N");
+                f.raw(b"$Z$C").txt("Filmgröße: ").item(t(if self.cfg.black_box { "Blackbox" } else { "Lichtspielhaus" }), Action::Opt(Opt::Film, m)).raw(b"$N");
                 // the text speed, labels 0xB6E3C (Zu schnell .. Tödlich, rules-42 §1)
-                let speed = assets.name_table((0xB6E3C, 6)).get(self.text_speed as usize).cloned().unwrap_or_default();
+                let speed = assets.name_table((0xB6E3C, 6)).get(self.cfg.text_speed as usize).cloned().unwrap_or_default();
                 f.txt("Scrolling: ").item(t(&speed), Action::Opt(Opt::Scroll, m)).raw(b"$|");
                 self.popups.push_back(f.popup_at([140, 140, 360, 200]).with_menu(m));
                 return;
@@ -1181,11 +1181,11 @@ impl Game {
                     if let mad_sim::Ask::SiegeWon { .. } = q {
                         // the conquest film plays first, 12/100 s per frame (rules-56 §10), then a fresh window (live A/B)
                         self.popups.extend(Self::film_song(assets, "BELAGER.FLC", 8, 12));
-                        self.window.clear();
+                        self.turn_end.window.clear();
                     }
-                    self.report_menu = Some((f.src.clone(), f.items.clone()));
+                    self.turn_end.report_menu = Some((f.src.clone(), f.items.clone()));
                     // the window's text so far stands above the question; the gems of menus answered before are inert
-                    let pre = super::report_src(&self.window);
+                    let pre = super::report_src(&self.turn_end.window);
                     let n = pre.windows(2).filter(|w| w == b"%m").count();
                     f.src.splice(0..0, pre);
                     f.items.splice(0..0, std::iter::repeat_n(b"   ".to_vec(), n));
@@ -1195,16 +1195,16 @@ impl Game {
                     // first overflow, a window continued under an answered menu once the text passes shown + h − 24
                     // (`scroll_sync`); a shorter window goes straight on to the menu
                     let [_, _, w, h] = super::REPORT_BOX;
-                    if let Some(k) = self.popups.iter().rposition(|p| matches!(p, super::Popup::Report(l) if *l == self.window)) {
+                    if let Some(k) = self.popups.iter().rposition(|p| matches!(p, super::Popup::Report(l) if *l == self.turn_end.window)) {
                         let key = super::Game::report_key(&self.popups[k]);
-                        let limit = match self.continued {
-                            Some((c, n)) if c == key => super::report_window(assets, &self.window[..n.min(self.window.len())]).laid.height + h - 24,
+                        let limit = match self.turn_end.continued {
+                            Some((c, n)) if c == key => super::report_window(assets, &self.turn_end.window[..n.min(self.turn_end.window.len())]).laid.height + h - 24,
                             _ => h,
                         };
                         if f.layout_height(assets, w) <= limit {
                             self.popups.remove(k);
-                            self.continued = self.continued.filter(|c| c.0 != key);
-                            self.turn_cash = self.turn_cash.filter(|c| c.0 != key);
+                            self.turn_end.continued = self.turn_end.continued.filter(|c| c.0 != key);
+                            self.turn_end.turn_cash = self.turn_end.turn_cash.filter(|c| c.0 != key);
                         }
                     }
                     self.popups.push_back(f.popup_at(super::REPORT_BOX).with_menu(m));

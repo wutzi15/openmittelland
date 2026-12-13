@@ -128,7 +128,7 @@ fn real_extras_log_orders_confirm() {
     // a turn-end window and a year-end window, then a continued window: only its new lines are logged
     g.report(&assets, vec![fine(120), SimEvent::YearEnd { year: 1600 }, fine(130)], vec![]);
     g.popups.clear();
-    g.window = vec!["Ihr zahlt Eure jährliche Geldstrafe von 120 Talern.".into()];
+    g.turn_end.window = vec!["Ihr zahlt Eure jährliche Geldstrafe von 120 Talern.".into()];
     g.report(&assets, vec![fine(140)], vec![]);
     g.popups.clear();
     let amounts: Vec<String> = g.log.iter().map(|(_, l)| l.split(" von ").nth(1).unwrap_or(l).to_string()).collect();

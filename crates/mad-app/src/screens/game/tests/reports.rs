@@ -55,7 +55,7 @@ fn real_early_title_in_banner() {
     assert!(banner.windows(7).any(|w| w == b"B\x81rger "), "{}", String::from_utf8_lossy(&banner));
     g.act(Action::Answer(3), &mut ctx);
     if g.pending.is_none() {
-        assert!(g.early_title.is_none());
+        assert!(g.turn_end.early_title.is_none());
         assert_eq!(g.st.persons[h].title(), 1);
     }
     assert!(g.person_name(h as u8).starts_with("Bürger "), "{}", g.person_name(h as u8));
@@ -167,10 +167,10 @@ fn real_report_scrolls() {
     g.update(&mut ctx, &click, 0);
     assert!(g.scroll.target > 0 && g.scroll.s == 0);
     g.update(&mut ctx, &Input::default(), 3 * SCROLL_MS);
-    assert_eq!(g.scroll.s, 3 * SCROLL_STEPS[g.text_speed as usize]);
+    assert_eq!(g.scroll.s, 3 * SCROLL_STEPS[g.cfg.text_speed as usize]);
     shot(&g, &assets, "report_scrolling");
     g.update(&mut ctx, &click, 0);
-    assert_eq!(g.scroll.s, 3 * SCROLL_STEPS[g.text_speed as usize], "a click while scrolling is ignored");
+    assert_eq!(g.scroll.s, 3 * SCROLL_STEPS[g.cfg.text_speed as usize], "a click while scrolling is ignored");
     let mut n = 0;
     while !g.popups.is_empty() {
         g.update(&mut ctx, &Input::default(), 10_000);
@@ -440,8 +440,8 @@ fn real_short_window_before_question() {
     let gift = Ask::Gift { target: 1, prices: [100, 200, 300], names: [0, 1, 2] };
     for (n, kept) in [(2, false), (30, true)] {
         g.popups.clear();
-        g.window = (0..n).map(|i| format!("Zeile {i} vor der Frage.")).collect();
-        g.popups.push_back(Popup::Report(g.window.clone()));
+        g.turn_end.window = (0..n).map(|i| format!("Zeile {i} vor der Frage.")).collect();
+        g.popups.push_back(Popup::Report(g.turn_end.window.clone()));
         g.pending = Some(Pending { cmd: None, answers: vec![], ask: gift.clone() });
         g.open(&assets, Menu::Question);
         assert_eq!(g.popups.iter().any(|p| matches!(p, Popup::Report(_))), kept, "{n} lines");

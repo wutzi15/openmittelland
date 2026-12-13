@@ -668,7 +668,7 @@ mod tests {
         g.open(&assets, Menu::Keys);
         key(&mut g, &mut ctx, Key::Escape);
         // Enter: the end-turn confirmation when it is configured, with the turn end behind its yes
-        g.cfg_end |= 0x20;
+        g.cfg.end |= 0x20;
         let year = g.st.year;
         key(&mut g, &mut ctx, Key::Enter);
         assert!(matches!(g.popups.front(), Some(Popup::Choice { acts, .. }) if acts.iter().any(|a| matches!(a, Action::EndTurn))));

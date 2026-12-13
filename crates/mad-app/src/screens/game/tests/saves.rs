@@ -164,8 +164,8 @@ fn real_orig_save_screens() {
     g.update(&mut ctx, &input(Event::Left(320, 112)), 0);
     shot_at(&g, &assets, "os_spy_person", (320, 112));
     // rules-55 §15: with Warnungen on and Runde bestätigen off, ending the turn without a branch visit warns (0xC0324)
-    let cfg = g.cfg_end;
-    (g.cfg_end, g.unvisited) = (0x10, true); // as at a turn start (earlier steps opened a branch)
+    let cfg = g.cfg.end;
+    (g.cfg.end, g.unvisited) = (0x10, true); // as at a turn start (earlier steps opened a branch)
     assert!(matches!(g.end_turn_dialog(&assets), Some(Popup::Choice { .. })));
     g.popups.clear();
     g.room = None;
@@ -175,7 +175,7 @@ fn real_orig_save_screens() {
     let b = (0..mad_sim::state::CITIES).find_map(|c| g.st.branch_at(g.me().unwrap(), c)).unwrap();
     g.act_keep(Action::Branch(b), &mut ctx);
     assert!(g.end_turn_dialog(&assets).is_none());
-    (g.cfg_end, g.branch) = (cfg, None);
+    (g.cfg.end, g.branch) = (cfg, None);
     // Kirchgang: Spenden, then its first bullet, on a freshly loaded game
     // (capture 2026-11-16; the price standing(p, 40) is drawn at the turn start: 267 and 334 in two runs)
     {

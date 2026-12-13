@@ -191,7 +191,7 @@ fn real_child_naming() {
     g.update(&mut ctx, &input, 0);
     assert_eq!(g.st.name_str(7), "Hanz");
     // the cradle stays while the second cry plays
-    assert!(g.cry_ms > 0 && !g.popups.is_empty());
+    assert!(g.timers.cry > 0 && !g.popups.is_empty());
     g.update(&mut ctx, &Input::default(), 5000);
     assert!(matches!(g.popups.front(), Some(Popup::Report(_))) && g.popups.len() == 1);
 }

@@ -360,7 +360,7 @@ impl Game {
             let flags = assets.icon8(0x196);
             for &(k, (x, y)) in &d.flags {
                 // the flags wave: frames 0..5 in turn, 110 ms each (live capture 2026-11-13; rules-38 §10 says frame 0)
-                let f = (self.clock_ms / 110) as usize % flags.len().max(1);
+                let f = (self.timers.clock / 110) as usize % flags.len().max(1);
                 frame.blit(&assets.remap(&flags[f], 5 * k), x, y);
             }
         }
