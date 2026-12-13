@@ -5,6 +5,7 @@ mod election;
 mod extras;
 mod menu_forms;
 mod misc;
+mod playtest;
 mod questions;
 mod reports;
 mod saves;
