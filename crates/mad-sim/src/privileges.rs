@@ -202,6 +202,7 @@ impl State {
                 self.sow_discord(player, target, (b as usize).min(PERSONS - 1));
             }
             // mode 7 (rules-04 §5.4): no office check; an open one is dropped (the app asked 0xBCCD4 first)
+            81 if !self.persons[target].used() => ev.push(Event::Refused("no such person")),
             81 => match self.open_trial(player, target, 1) {
                 Some(i) => self.heap.delete(i),
                 None => {
@@ -314,6 +315,27 @@ mod tests {
         probe.use_privilege(h, h, code, t as i32, cost, &mut crate::Auto);
         assert!(st.persons[h].cash() < c0, "code {code} paid nothing");
         assert_eq!(st.persons[h].cash(), probe.persons[h].cash());
+    }
+
+    /// Code 81 (trial without an office check) needs a used person: an empty slot is refused, no trial record.
+    #[test]
+    fn privilege_81_needs_a_person() {
+        let mut st = State::new_game(5, 3, &[HumanSetup::test(6)]).unwrap();
+        st.run(&mut crate::Auto);
+        let h = st.current as usize;
+        let (loc, idx) = (0..14u8).flat_map(|l| (0..13u8).map(move |i| (l, i))).find(|&(l, i)| {
+            let mut s2 = st.clone();
+            s2.persons[h].set_loc(l);
+            s2.persons[h].set_idx(i);
+            privilege(&s2, h, 81) != 0
+        }).unwrap();
+        st.persons[h].set_loc(loc);
+        st.persons[h].set_idx(idx);
+        let t = st.computers().next().unwrap();
+        st.persons[t].0[0] = NONE;
+        let n = st.heap.all(18, h as u8, ANY).len();
+        assert_eq!(st.use_privilege(h, h, 81, t as i32, 0, &mut crate::Auto), vec![Event::Refused("no such person")]);
+        assert_eq!(st.heap.all(18, h as u8, ANY).len(), n);
     }
 
     /// rules-05 §7.1 testament cycle with two children: 0 → 1 → Erzbistum → 0.
