@@ -176,6 +176,10 @@ impl State {
                 0 => {
                     ev.push(Event::TurnStart { person: h as u8, year: self.year });
                     if self.prison_check(h) {
+                        // house rule `rival_traders`: the computers' year goes on (nothing without the rule)
+                        if self.year > 1600 {
+                            self.rivals_sell();
+                        }
                         ev.push(Event::TurnSkipped { person: h as u8 });
                         self.phase = 6;
                     } else {
