@@ -479,8 +479,22 @@ pub fn hostile_command(r: &mut Rnd) -> Command {
     }
 }
 
-/// State invariants from `docs/re`. Returns the first violation.
+/// State invariants from `docs/re` and the save round trip. Returns the first violation.
 pub fn check(st: &State) -> Result<(), String> {
+    check_state(st)?;
+    // save round trip (rules-00 §2): to_game_dat -> from_game_dat -> to_game_dat byte-identical
+    let a = st.to_game_dat();
+    let back = State::from_game_dat(&a, 1).map_err(|e| format!("save does not load: {e}"))?;
+    let b = back.to_game_dat();
+    if a != b {
+        let o = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(0);
+        return Err(format!("save round trip differs at byte {o:#x}"));
+    }
+    Ok(())
+}
+
+/// State invariants from `docs/re` (also the load check of `State::from_game_dat`). Returns the first violation.
+pub fn check_state(st: &State) -> Result<(), String> {
     let used = |i: u8| (i as usize) < PERSONS && st.persons[i as usize].used();
     // rules-00 §2 blocks 6, 7: current person 0xC0 = none, phase 0..6
     if st.current != NOBODY && !(used(st.current) && st.persons[st.current as usize].human()) {
@@ -638,6 +652,13 @@ pub fn check(st: &State) -> Result<(), String> {
                 }
                 interest[rec[2] as usize] += 1;
             }
+            // person indices: spy/saboteur, trial, duel, card game, toppling and revenge targets; the courted person
+            6 | 7 | 18 | 22 | 43 | 44 | 50 if rec[4] as usize >= PERSONS => return Err(format!("heap rec {i} type {t} person {}", rec[4])),
+            30 if rec[9] as usize >= PERSONS => return Err(format!("heap rec {i} courtship person {}", rec[9])),
+            // transporter kind of a build, repair or auction lot
+            10..=12 if rec[4] as usize >= TRANSPORTERS => return Err(format!("heap rec {i} type {t} transporter {}", rec[4])),
+            // property keys: feast, excavation, cart rental
+            28 | 41 | 48 if rec[2] as usize >= PROPS => return Err(format!("heap rec {i} type {t} prop {}", rec[2])),
             30 => courting[rec[1] as usize] += 1,
             _ => {}
         }
@@ -655,14 +676,6 @@ pub fn check(st: &State) -> Result<(), String> {
     }
     if let Some(p) = interest.iter().position(|&n| n > 6) {
         return Err(format!("prop {p} has {} interested", interest[p]));
-    }
-    // save round trip (rules-00 §2): to_game_dat -> from_game_dat -> to_game_dat byte-identical
-    let a = st.to_game_dat();
-    let back = State::from_game_dat(&a, 1).map_err(|e| format!("save does not load: {e}"))?;
-    let b = back.to_game_dat();
-    if a != b {
-        let o = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(0);
-        return Err(format!("save round trip differs at byte {o:#x}"));
     }
     Ok(())
 }

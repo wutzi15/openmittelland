@@ -42,6 +42,8 @@ impl State {
         }
         st.goods.copy_from_slice(s.block(10));
         st.globals.0.copy_from_slice(s.block(11));
+        // a corrupt or foreign save is refused here instead of panicking on an index later
+        crate::soak::check_state(&st).map_err(|e| format!("corrupt save: {e}"))?;
         Ok(st)
     }
 
@@ -113,6 +115,53 @@ mod tests {
         st.options = 0x1234;
         let snap = st.to_snapshot();
         assert_eq!(State::from_snapshot(&snap).unwrap(), st);
+    }
+
+    /// A save with random bytes flipped either fails to load or runs three years without a panic. The base is
+    /// `$MAD_SAVE` or a save our sim wrote after twelve years (heap records of every kind in use).
+    #[test]
+    fn corrupt_save_never_panics() {
+        let base = std::env::var("MAD_SAVE").ok().and_then(|p| std::fs::read(p).ok()).unwrap_or_else(|| {
+            let mut st = State::new_game(11, 1, &[crate::world::HumanSetup::test(2)]).unwrap();
+            st.options = 0x0F;
+            st.run(&mut crate::Auto);
+            while st.year < 1612 {
+                st.apply(crate::Command::EndTurn, &mut crate::Auto);
+            }
+            st.to_game_dat()
+        });
+        let heap_used = State::from_game_dat(&base, 1).unwrap().heap.used_bytes();
+        let mut r = crate::rng::Rng::new(0x5EED);
+        let (mut loaded, mut bad) = (0, vec![]);
+        let rounds: u32 = std::env::var("FUZZ_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
+        for k in 0..rounds {
+            let mut d = base.clone();
+            // two rounds in three aim at the person/property blocks and the used heap, where the indices live
+            for _ in 0..1 + r.n(8) {
+                let (o, n) = match k % 3 {
+                    0 => (offset(1), offset(4) - offset(1)),
+                    1 => (offset(3), heap_used),
+                    _ => (0, SIZE),
+                };
+                let at = o + r.n(n as u32) as usize;
+                d[at] ^= 1 << r.n(8);
+            }
+            let run = std::panic::catch_unwind(|| {
+                let Ok(mut st) = State::from_game_dat(&d, k) else { return false };
+                st.options = 0x0F;
+                st.run(&mut crate::Auto);
+                for _ in 0..3 {
+                    st.apply(crate::Command::EndTurn, &mut crate::Auto);
+                }
+                true
+            });
+            match run {
+                Ok(l) => loaded += l as u32,
+                Err(e) => bad.push((k, e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())))),
+            }
+        }
+        assert!(bad.is_empty(), "{} of {rounds} panicked: {:?}", bad.len(), &bad[..bad.len().min(10)]);
+        assert!(loaded > rounds / 3, "only {loaded} of {rounds} loaded");
     }
 
     /// `$MAD_SAVE`: a real GAMEn.DAT loads and writes back byte-identically (heap tail past the
