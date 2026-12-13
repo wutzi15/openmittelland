@@ -9,6 +9,9 @@
 //!                                                  end at the original's state; prints `RESULT` with the best three
 //!   yearend_parity list FILES...                   year, phase, current and the humans' cash / prison counters
 //!   yearend_parity find M:V,...                    every state whose next draws give rand(M) = V (`M:*` any)
+//!   yearend_parity anchor BEFORE AFTER N [J]       year-end start states from the first N persons' skill gains
+//!                                                  (rules-66 §1), each tried up to J draws earlier; best scores
+//!   yearend_parity who FILE P... / heap FILE       person facts / the record heap of a save
 //!
 //! Path = what the app does after loading a phase-4 save: `KontorView`, then `EndTurn` (settlement, year end,
 //! compaction, year + 1, city_growth), stopped where the original autosaves. `MAD_NO_KONTOR=1` skips the KontorView
@@ -75,6 +78,37 @@ struct Run {
     s_cg: u32,
 }
 
+thread_local! {
+    /// year-end start state set by `anchor` (overrides `MAD_RESEED`)
+    static RESEED: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// The `find` sequence of the year-end person loop (rules-66 §1) read off BEFORE/AFTER for the first `n` used persons:
+/// per person a `rand(2)` per favour entry below 10, then for a computer `rand(5)` = skill gain - 2 and `rand(15)` =
+/// the good (`*` when no single good rose by 2..6, e.g. at the cap or after a dismissal re-roll).
+fn anchor_seq(before: &[u8], after: &[u8], n: usize) -> Vec<(u32, Option<u32>)> {
+    let (b, a) = (State::from_game_dat(before, 1).expect("parse"), State::from_game_dat(after, 1).expect("parse"));
+    let mut seq = vec![];
+    for p in (0..PERSONS).filter(|&p| b.persons[p].used()).take(n) {
+        for o in 0..PERSONS {
+            if b.persons[p].favour(o) < 10 {
+                seq.push((2, None));
+            }
+        }
+        if !b.persons[p].human() {
+            let up: Vec<(usize, u8)> = (0..GOODS)
+                .filter_map(|g| Some((g, a.persons[p].skill(g).checked_sub(b.persons[p].skill(g))?)))
+                .filter(|&(_, d)| d > 0)
+                .collect();
+            match up[..] {
+                [(g, d)] if (2..7).contains(&d) => seq.extend([(5, Some(d as u32 - 2)), (15, Some(g as u32))]),
+                _ => seq.extend([(5, None), (15, None)]),
+            }
+        }
+    }
+    seq
+}
+
 fn run_path(before: &[u8], s0: u32, gift: u32, kontor: bool) -> Run {
     let mut st = State::from_game_dat(before, s0).expect("parse");
     let mut ch = Log { asks: vec![], gift };
@@ -105,7 +139,8 @@ fn run_path(before: &[u8], s0: u32, gift: u32, kontor: bool) -> Run {
     ch.show(&ev);
     // `MAD_RESEED=hex`: the original's RNG state at the start of the year end (after the debtors' tower wait loop,
     // rules-02 §10.3 parity hazard), measured from the stream
-    if let Some(x) = std::env::var("MAD_RESEED").ok().and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
+    let env = || std::env::var("MAD_RESEED").ok().and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok());
+    if let Some(x) = RESEED.get().or_else(env) {
         st.rng.s = x;
     }
     ev.extend(st.year_end(&mut ch));
@@ -395,6 +430,29 @@ fn main() {
                 println!("k {k:6} s0 {s:#010x} diff {d:6} rng_at_cg_matches {same} {info}");
             }
         }
+        // anchor BEFORE AFTER N [J]: states that reproduce the first N persons' year-end draws, each run from up to J
+        // draws before it (the rival draws ahead of the person loop); prints the best year-end start states
+        Some("anchor") => {
+            let (before, after) = (rd(&args[2]), rd(&args[3]));
+            let n: usize = args[4].parse().unwrap();
+            let j: u64 = args.get(5).map_or(40, |v| v.parse().unwrap());
+            let seq = anchor_seq(&before, &after, n);
+            eprintln!("seq {}", seq.iter().map(|(m, v)| format!("{m}:{}", v.map_or("*".into(), |v| v.to_string()))).collect::<Vec<_>>().join(","));
+            let mut best = vec![];
+            for s in find_seq(&seq) {
+                for k in 0..j {
+                    let x = back(s, k);
+                    RESEED.set(Some(x));
+                    if let Ok(r) = std::panic::catch_unwind(|| run_path(&before, 1, gift, kontor)) {
+                        best.push((score(&r.st.to_game_dat(), &after).0, k, x));
+                    }
+                }
+            }
+            best.sort();
+            for (d, k, x) in best.iter().take(8) {
+                println!("reseed {x:08x} ({k} before the loop match) diff {d}");
+            }
+        }
         Some("diff") => diff_full(&rd(&args[2]), &rd(&args[3]), hex(&args[4]), gift, kontor),
         Some("find") => {
             let seq: Vec<(u32, Option<u32>)> = args[2]
@@ -410,6 +468,21 @@ fn main() {
                     e = e.wrapping_mul(A).wrapping_add(C);
                 }
                 println!("state before {s:#010x} after {e:#010x}");
+            }
+        }
+        // who FILE P...: office, title, religion, cash, net worth of persons
+        Some("who") => {
+            let st = State::from_game_dat(&rd(&args[2]), 1).expect("parse");
+            for p in args[3..].iter().map(|p| p.parse::<usize>().unwrap()) {
+                let pr = &st.persons[p];
+                println!("{p}: loc {} idx {} title {} religion {} spouse {} cash {} nw {}", pr.loc(), pr.idx(), pr.title(), pr.religion(), pr.spouse(), pr.cash(), st.net_worth(p));
+            }
+        }
+        // heap FILE: the live records in heap order
+        Some("heap") => {
+            let st = State::from_game_dat(&rd(&args[2]), 1).expect("parse");
+            for (i, r) in st.heap.recs.iter().enumerate() {
+                println!("{i} {}", fmt_rec(r));
             }
         }
         Some("list") => {

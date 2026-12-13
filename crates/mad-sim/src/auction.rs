@@ -332,7 +332,11 @@ impl State {
                         self.pay(w, price);
                         self.add_cash(seller, price);
                         let res = self.props[b].residence();
-                        self.props[b].set_residence(0xFFFF);
+                        // the seller's branch loses it through `set_residence` 0x520A0 (rules-11): his favour falls in
+                        // the city, county and principality. [R] 1611 and 1641 of the passive long run (33 and 40
+                        // persons, exact values); the winner's side shows no favour change. SPEC-GAP: rules-08 does
+                        // not name the call (RE question in docs/FIDELITY.md "A/B comparisons 2026-12b").
+                        self.set_residence(b, 0xFFFF);
                         let sold = Event::AuctionSold { lot: n as u8, winner: w as u8, price, kind: 14, loc: c as u8, count: 0, typ: 0, word: res };
                         if let Some(wb) = self.branch_at(w, c) {
                             if self.persons[w].human() && self.props[wb].has_residence() {
@@ -496,6 +500,32 @@ mod tests {
         assert_eq!(increment(4_999_999), 250000);
         // rules-39 §10: from 5 000 000 the scan runs through the repeated entries to the last increment
         assert_eq!(increment(5_000_000), 1_000_000);
+    }
+
+    /// [R] 1611/1641: a sold residence lot costs its seller favour among the office holders of the city
+    /// (`set_residence` 0x520A0).
+    #[test]
+    fn residence_sale_costs_seller_favour() {
+        for seed in 1..300 {
+            let mut st = State::new_game(seed, 3, &[crate::world::HumanSetup::test(1)]).unwrap();
+            st.year = 1620;
+            st.heap.alloc(3, NOBODY, NONE, 0);
+            let Some(b) = (0..PROPS).find(|&i| st.props[i].kind() == KIND_BRANCH && !st.persons[st.props[i].owner() as usize].human()) else {
+                continue;
+            };
+            st.props[b].set_residence(0x0005);
+            let (o, c, res) = (st.props[b].owner() as usize, st.props[b].loc(), st.props[b].residence());
+            let Some(x) = (0..PERSONS).find(|&x| x != o && st.persons[x].used() && st.persons[x].loc() == c) else { continue };
+            st.persons[x].set_favour(o, 50);
+            st.heap.alloc(14, o as u8, b as u8, 0);
+            let mut ev = vec![];
+            st.auction_settle(&mut crate::Auto, &mut ev);
+            if ev.iter().any(|e| matches!(e, Event::AuctionSold { kind: 14, loc, word, .. } if *loc == c && *word == res)) {
+                assert!(st.persons[x].favour(o) < 50, "seed {seed}");
+                return;
+            }
+        }
+        panic!("no residence sold");
     }
 
     /// An auction held with computer bidders only cleans up its records and sets the pause to 4.
