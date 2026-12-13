@@ -1,5 +1,5 @@
 //! Mittelland AD shell. Usage:
-//!   mad-app [--data DIR] [--config CONFIG.DAT] [--saves DIR] [--save-dir DIR] [--music DIR] [--start intro|menu|missions|players] [--mute] [--mode 2|3] [--sample NNv]
+//!   mad-app [--data DIR] [--config CONFIG.DAT] [--saves DIR] [--save-dir DIR] [--music DIR] [--soundfont FILE.sf2] [--start intro|menu|missions|players] [--mute] [--mode 2|3] [--sample NNv]
 //!   mad-app ... --screenshot out.png|out.ppm [--frames N] [--mouse X,Y] [--click X,Y@TICK]... [--right X,Y@TICK]... [--type TEXT@TICK]...
 //! `--data` (or `MAD_DATA`) is the original `MITTELL` directory. With `--screenshot`, runs N fixed
 //! ticks headless (no window, no sound), then writes the 640x480 framebuffer.
@@ -12,6 +12,7 @@ mod assets;
 mod audio;
 mod gfx;
 mod input;
+mod midi;
 mod prefs;
 mod screens;
 mod setup;
@@ -40,6 +41,7 @@ struct Args {
     saves: Option<PathBuf>,
     save_dir: Option<PathBuf>,
     music: Option<PathBuf>,
+    soundfont: Option<PathBuf>,
     start: String,
     mute: bool,
     /// `--mode 2|3`: 8-bit or hicolor art (default: CONFIG.DAT byte 0, hicolor when absent)
@@ -58,6 +60,7 @@ fn parse_args() -> Result<Args, String> {
         saves: None,
         save_dir: None,
         music: std::env::var_os("MAD_MUSIC").map(PathBuf::from),
+        soundfont: std::env::var_os("MAD_SOUNDFONT").map(PathBuf::from),
         start: "intro".into(),
         mute: false,
         mode: None,
@@ -80,6 +83,7 @@ fn parse_args() -> Result<Args, String> {
             "--saves" => a.saves = Some(v()?.into()),
             "--save-dir" => a.save_dir = Some(v()?.into()),
             "--music" => a.music = Some(v()?.into()),
+            "--soundfont" => a.soundfont = Some(v()?.into()),
             "--start" => a.start = v()?,
             "--mute" => a.mute = true,
             "--mode" => a.mode = Some(v()?.parse().map_err(|_| "bad --mode")?),
@@ -339,6 +343,9 @@ fn main() {
     if let Some(c) = assets.config.borrow().as_ref() {
         audio.set_volumes(c.raw[0x195], c.raw[0x194]);
     }
+    // ours: the original MIDI songs (Extras "Musik") through a SoundFont the player supplies
+    audio.set_midi(midi::Midi::new(assets.root.join("MIDSONGS"), midi::find_font(args.soundfont.clone(), &assets.user_saves)));
+    audio.use_midi(assets.prefs.borrow().midi_music, None);
     if let Some(s) = &args.sample {
         let rel = format!("SMP22KHZ/SMPL_{s}.DAT");
         match assets.read(&rel).map_err(|e| e.to_string()).and_then(|d| mad_assets::smpl::Sample::parse(&d).map(|s| s.to_wav(22050)).map_err(|e| e.to_string())) {

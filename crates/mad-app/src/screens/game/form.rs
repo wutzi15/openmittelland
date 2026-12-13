@@ -220,6 +220,7 @@ pub(super) enum Pref {
     CostGuard,
     LoanSummary,
     ReportHeader,
+    MidiMusic,
 }
 
 #[derive(Clone, Debug)]

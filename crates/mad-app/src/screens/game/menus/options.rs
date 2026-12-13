@@ -87,6 +87,7 @@ impl Game {
                         (tr("Spielnummer wählen:", "Choose game number:"), on(p.seed_choice), SeedChoice),
                         (tr("Szenen überspringen:", "Skip scenes:"), on(p.skip_trial), SkipTrial),
                         (tr("Posten überspringen:", "Skip auction lot:"), on(p.skip_lot), SkipLot),
+                        (tr("Musik:", "Music:"), if p.midi_music { tr("Original (MIDI)", "Original (MIDI)") } else { tr("Soundtrack", "Soundtrack") }, MidiMusic),
                     ]
                 } else if page == 1 {
                     vec![

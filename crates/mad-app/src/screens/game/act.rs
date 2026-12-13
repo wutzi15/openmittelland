@@ -500,6 +500,10 @@ impl Game {
                             Pref::LoanSummary => p.loan_summary ^= true,
                             Pref::ReportHeader => p.report_header ^= true,
                             Pref::SkipLot => p.skip_lot ^= true,
+                            Pref::MidiMusic => {
+                                p.midi_music ^= true;
+                                ctx.audio.use_midi(p.midi_music, ctx.music_dir.as_deref());
+                            }
                         }
                         self.st.house = p.house();
                         if let Err(e) = p.save(&ctx.assets.user_saves) {

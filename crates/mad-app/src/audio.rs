@@ -1,5 +1,5 @@
-//! Soundtrack (OGG) and sample (WAV, `SMPL_*.DAT`) playback via rodio. Silently does nothing
-//! without an output device or with `--mute`.
+//! Soundtrack (OGG), the original's MIDI songs (ours, Extras "Musik", see `midi.rs`) and sample (WAV, `SMPL_*.DAT`)
+//! playback via rodio. Silently does nothing without an output device or with `--mute`.
 
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 use std::{io::Cursor, path::Path};
@@ -16,6 +16,11 @@ pub struct Audio {
     song: Option<u8>,
     /// the last song without a track file: not searched for again on every tick
     missing: Option<u8>,
+    /// the last song asked for, restarted when the music source changes
+    want: Option<u8>,
+    /// ours: the MIDI songs and the SoundFont, played instead of the OGG with `use_midi` when a SoundFont loads
+    midi: Option<crate::midi::Midi>,
+    use_midi: bool,
     /// master levels of the Musik screen, CONFIG 0x195 / 0x194 over 127 (rules-44 §1.2: the SB mixer's FM and voice)
     music_vol: f32,
     fx_vol: f32,
@@ -24,7 +29,7 @@ pub struct Audio {
 impl Audio {
     pub fn new(enabled: bool) -> Self {
         let out = enabled.then(DeviceSinkBuilder::open_default_sink).and_then(|r| r.map_err(|e| eprintln!("audio: {e}")).ok());
-        Self { out, music: None, song: None, missing: None, music_vol: 1.0, fx_vol: 1.0 }
+        Self { out, music: None, song: None, missing: None, want: None, midi: None, use_midi: false, music_vol: 1.0, fx_vol: 1.0 }
     }
 
     /// Music and digital (samples and speech) master levels, 0..127 as stored in CONFIG.DAT.
@@ -35,12 +40,38 @@ impl Audio {
         }
     }
 
-    /// Original MIDI song `n` (`MIDSONGS/SONGn.MID`), played as its soundtrack file `NN - *.ogg` from `dir`
-    /// (the mapping by duration is in docs/re/rules-14 §4.2, several rows [UNVERIFIED]); MIDI itself is
-    /// not supported. Random groups (0x19..0x1E) are resolved by the caller. Does nothing if that song
-    /// is already playing (the original's mode 1).
+    /// The MIDI songs folder and the SoundFont (`midi.rs`).
+    pub fn set_midi(&mut self, midi: crate::midi::Midi) {
+        self.midi = Some(midi);
+    }
+
+    /// Ours (Extras "Musik"): the original MIDI songs instead of the soundtrack; restarts the current song.
+    pub fn use_midi(&mut self, on: bool, dir: Option<&Path>) {
+        if on != self.use_midi {
+            self.use_midi = on;
+            (self.song, self.missing) = (None, None);
+            if let Some(n) = self.want {
+                self.play_song(dir, n);
+            }
+        }
+    }
+
+    /// Original MIDI song `n` (`MIDSONGS/SONGn.MID`): with the MIDI option and a SoundFont the song itself, else
+    /// its soundtrack file `NN - *.ogg` from `dir` (the mapping by duration is in docs/re/rules-14 §4.2, several
+    /// rows [UNVERIFIED]). Random groups (0x19..0x1E) are resolved by the caller. Does nothing if that song is
+    /// already playing (the original's mode 1).
     pub fn play_song(&mut self, dir: Option<&Path>, n: u8) {
         if self.song == Some(n) || self.missing == Some(n) {
+            return;
+        }
+        self.want = Some(n);
+        // ponytail: the song is parsed and its synth built on the caller's thread (a few ms), fine for screen changes
+        if self.use_midi
+            && self.out.is_some()
+            && let Some(src) = self.midi.as_mut().and_then(|m| m.source(n))
+        {
+            self.start(src);
+            self.song = Some(n);
             return;
         }
         let Some(&track) = OGG_OF_SONG.get(n as usize).filter(|&&t| t != 0) else { return };
@@ -67,14 +98,22 @@ impl Audio {
     /// Loops an OGG track until replaced.
     fn play_music(&mut self, path: &Path) {
         self.music = None;
+        if self.out.is_none() {
+            return;
+        }
+        match std::fs::File::open(path).map_err(|e| e.to_string()).and_then(|f| Decoder::try_from(f).map_err(|e| e.to_string())) {
+            Ok(s) => self.start(s.repeat_infinite()),
+            Err(e) => eprintln!("music {}: {e}", path.display()),
+        }
+    }
+
+    /// Plays `src` as the music until replaced.
+    fn start(&mut self, src: impl Source + Send + 'static) {
+        self.music = None;
         let Some(out) = &self.out else { return };
-        let src = match std::fs::File::open(path).map_err(|e| e.to_string()).and_then(|f| Decoder::try_from(f).map_err(|e| e.to_string())) {
-            Ok(s) => s,
-            Err(e) => return eprintln!("music {}: {e}", path.display()),
-        };
         let p = Player::connect_new(out.mixer());
         p.set_volume(self.music_vol);
-        p.append(src.repeat_infinite());
+        p.append(src);
         self.music = Some(p);
     }
 
@@ -117,6 +156,9 @@ mod tests {
         let mut a = Audio::new(false);
         a.play_song(None, 3);
         assert_eq!((a.song, a.missing), (None, Some(3)));
+        // switching to MIDI without a SoundFont asks for the same song again and falls back to the soundtrack
+        a.use_midi(true, None);
+        assert_eq!((a.song, a.missing, a.want), (None, Some(3), Some(3)));
     }
 
     #[test]
