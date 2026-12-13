@@ -4,7 +4,7 @@ An open-source reimplementation of *Mittelland AD* (1996, DOS; originally *Die F
 It runs on the game files of **your own copy**; no original assets or code are included.
 Not affiliated with the original's authors or rights holders.
 
-Status: playable, far from finished. The simulation, the Kontor and its rooms, trade, auctions, battles, sub-plots, courtship, trials and the event scenes are built from the original's data, texts and pictures; sound effects, scene music and speech are partial, MIDI is not implemented. `docs/FIDELITY.md` lists what was compared against the original, `docs/IMPL-GAPS.md` every guess and missing piece.
+Status: playable, far from finished. The simulation, the Kontor and its rooms, trade, auctions, battles, sub-plots, courtship, trials and the event scenes are built from the original's data, texts and pictures; sound effects, scene music and speech are partial; the original MIDI music needs a SoundFont you supply. `docs/FIDELITY.md` lists what was compared against the original, `docs/IMPL-GAPS.md` every guess and missing piece.
 
 ## Why
 
@@ -45,6 +45,7 @@ OpenMittelland adds optional features the original does not have. All are off by
 | | Spielnummer wählen | | choose the game number or play the daily game |
 | | Szenen überspringen | Space | skip court, funeral, election and dismissal scenes |
 | | Posten überspringen | Tab | let an auction lot run without you, at once |
+| | Musik | | Soundtrack (OGG) or the original's MIDI songs through a SoundFont |
 | Hilfen | Schuldenwarnung | | warnings at the start and the end of your turn |
 | | Kostenwarnung | | ask before a purchase that overdraws your cash; order costs in red |
 | | Sicherheitsfragen | | ask before actions that can't be taken back |
@@ -105,6 +106,7 @@ These change the game. A save played with them can behave differently when loade
 - **Marktsättigung.** The original pays the list price for every unit, however much you sell. With this on, each unit sold in a city in the same turn (by anyone) lowers what the next unit pays, in a straight line down to a quarter of the price once three quarters of the population are supplied. The list price itself moves at the turn end as before. On the branch screen, rest the pointer on a good, its stock number, the warehouse or a "Verkauft" order: the line at the lower left shows what the sale pays now next to the list-price value ("Erlös: 10.171 (Liste 21.000)"). "Alles verkaufen" shows the same in its question. A shipment is paid at the prices and sales of its arrival, so its quote is an estimate.
 - **Handelnde Konkurrenz.** In the original, computer persons own branches but never trade. With this on, each of their branches plans one production a year for the most profitable good and market, pays for it, and sells the result at the start of the year, at home or by cart. Their sales count toward Marktsättigung, and the rich computer houses grow much richer over the decades.
 - **Stiftungen.** The city window of a city where you have a branch gets the line `[EXE text]`. After a Ja/Nein question you pay for a public building: the city gains wealth, and everybody in the city likes you more (people in its county and at the prince's court a little). The price grows with the city's size and wealth, with the years and with every endowment; a city at the top of the wealth scale takes none. A use for late-game fortunes.
+- **Musik.** "Soundtrack" (the default) loops the OGG soundtrack. "Original (MIDI)" plays the game's own `MIDSONGS/SONGx.MID` through a General MIDI SoundFont, each song once and then silence, as the original did. OpenMittelland ships no SoundFont: put one at `soundfont.sf2` in the saves folder, pass `--soundfont <file>` (or `MAD_SOUNDFONT`), or install one at `/usr/share/soundfonts/default.sf2` or `/usr/share/sounds/sf2/FluidR3_GM.sf2`. Without one the soundtrack plays. The original was written for a Roland LAPC-I (MT-32 class); a GM SoundFont is close, not identical.
 - **Wettbewerbsnamen.** The newspaper contest names its disciplines from a table that stops after Glas, so Salz, Tuch, Silber, Pfeffer and Waffen show up nameless ("„ Tuch“"; the original prints garbage there). With this on they read "Das reinste Salz", "Das feinste Tuch", "Das edelste Silber", "Der schärfste Pfeffer" and "Die besten Waffen", in the entry window and in the results.
 
 Command-line options:
@@ -113,6 +115,7 @@ Command-line options:
 |---|---|
 | `--data <folder>` (or `MAD_DATA`) | the `MITTELL` folder; skips the search |
 | `--music <folder>` | the soundtrack folder |
+| `--soundfont <file.sf2>` (or `MAD_SOUNDFONT`) | SoundFont for Extras "Musik: Original (MIDI)" |
 | `--mode 2` / `--mode 3` | 8-bit `ICONS2` or 15-bit `ICONS3` art (3 is the default, as in the original) |
 | `--start intro\|menu\|missions\|players` | the first screen (default: the intro) |
 | `--mute` | no sound |
