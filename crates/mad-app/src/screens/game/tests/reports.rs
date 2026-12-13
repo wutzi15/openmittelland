@@ -1,4 +1,5 @@
 use super::*;
+use super::super::report::pack_pages;
 
 /// rules-55 §10: at a turn start the certificate charter follows the Erträge window.
 #[test]
