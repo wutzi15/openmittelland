@@ -167,24 +167,23 @@ impl State {
                 r[3] &= 0x7F;
                 continue;
             }
-            if r[3] == 0 {
-                let f = self.cities[c].fire() & 0x7F;
-                self.cities[c].set_fire(f);
-                self.heap.delete(i);
-                continue;
-            }
+            // rules-74 §2.3: `rand(10)` always, also when the counter just reached 0; a hit at 0 extends it
             if self.r(10) < 2 {
                 if d == 2 {
-                    // 64-bit product as in `city_growth`: late-game populations pass 45 million, where
-                    // `pop * 95` leaves 32 bits (operand width of the original [UNVERIFIED], IMPL-GAPS)
-                    let p = (self.cities[c].population() as u64 * 95 / 100) as u32;
+                    // `IMUL r32` then unsigned `DIV`: wraps above 45 210 182 (rules-74 §2.3)
+                    let p = self.cities[c].population().wrapping_mul(95) / 100;
                     self.cities[c].set_population(p);
                 }
                 if self.cities[c].population() < 1000 {
                     self.cities[c].set_population(1000);
                 } else {
-                    self.heap.recs[i][3] += 1;
+                    self.heap.recs[i][3] = self.heap.recs[i][3].wrapping_add(1);
                 }
+            }
+            if self.heap.recs[i][3] == 0 {
+                let f = self.cities[c].fire() & 0x7F;
+                self.cities[c].set_fire(f);
+                self.heap.delete(i);
             }
         }
     }

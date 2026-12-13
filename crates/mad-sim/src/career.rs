@@ -338,12 +338,13 @@ impl State {
     /// below it is added (`cash_add`, top +9 999 999), at most `max` either way.
     pub fn init_wealth(&mut self, p: usize, pct: i32, max: i32) {
         let target = self.globals.office_wealth(global_office(&self.persons[p])) as i32;
-        let nw = self.net_worth(p);
-        let d = (pct as i64 * (nw as i64 - target as i64) / 100) as i32;
+        // rules-74 §1: fresh `clamp0(net_worth_raw)` (never the +0x1C cache), 32-bit wrapping `IMUL`, `IDIV`
+        let nw = self.net_worth(p).max(0);
+        let d = pct.wrapping_mul(nw.wrapping_sub(target)) / 100;
         if d > 0 {
             self.pay(p, d.min(max));
         } else {
-            self.add_cash(p, (-d).min(max));
+            self.add_cash(p, d.wrapping_neg().min(max));
         }
     }
 
@@ -447,6 +448,8 @@ impl State {
 
     /// §4.5 / rules-05 §9 computer-person turnover.
     fn turnover(&mut self, ev: &mut Vec<Event>) {
+        // rules-74 §2.1: the type-44 exclusion is a snapshot taken once before the location loop
+        let blocked: Vec<u8> = self.heap.all(44, ANY, ANY).into_iter().filter_map(|i| self.heap.recs[i].get(4).copied()).collect();
         for l in 0..14usize {
             let pct = 15 + 10 * (l < 13) as u32 + 10 * (l < 10) as u32;
             if self.r(100) >= pct {
@@ -458,7 +461,7 @@ impl State {
             }
             // person_pick_random: slot order, one rand(count) (rules-24 §2)
             let x = pool[self.r(pool.len() as u32) as usize];
-            if !self.replaceable(x) {
+            if !self.replaceable(x) || blocked.contains(&(x as u8)) {
                 continue;
             }
             crate::family::purge(self, x, 1);
@@ -487,6 +490,10 @@ impl State {
         pr.set_flags10(pr.flags10() & 0xF0);
     }
 
+    fn in_type44(&self, x: usize) -> bool {
+        self.heap.all(44, ANY, ANY).into_iter().any(|i| self.heap.recs[i].get(4) == Some(&(x as u8)))
+    }
+
     pub fn replaceable(&self, x: usize) -> bool {
         let xb = x as u8;
         self.props_of(x, KIND_CASTLE).next().is_none()
@@ -494,11 +501,6 @@ impl State {
             && !(0..PROPS).any(|i| self.props[i].kind() == KIND_BRANCH && self.props[i].director() == xb)
             && !self.humans().any(|h| self.persons[h].spouse() == xb)
             && !self.heap.all(30, ANY, ANY).into_iter().any(|i| self.heap.recs[i][9] == xb)
-            && !self.in_type44(x)
-    }
-
-    fn in_type44(&self, x: usize) -> bool {
-        self.heap.all(44, ANY, ANY).into_iter().any(|i| self.heap.recs[i].get(4) == Some(&(x as u8)))
     }
 
     /// Application records (type 5: +4 place, +5 index within level; rules-00 §8.2). A grouped seat's record

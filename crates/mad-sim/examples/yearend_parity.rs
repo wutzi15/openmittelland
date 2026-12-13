@@ -5,10 +5,15 @@
 //!   yearend_parity scan BEFORE AFTER S_CG K0 K1    for k in K0..K1: load BEFORE with S_CG stepped back k draws, run
 //!                                                  the path, score against AFTER; prints the best candidates
 //!   yearend_parity diff BEFORE AFTER S0            run the path from RNG state S0 and print every difference
+//!   yearend_parity batch KMAX BEFORE AFTER         `cg`, then every k in 0..KMAX draws before it; keeps the runs that
+//!                                                  end at the original's state; prints `RESULT` with the best three
+//!   yearend_parity list FILES...                   year, phase, current and the humans' cash / prison counters
+//!   yearend_parity find M:V,...                    every state whose next draws give rand(M) = V (`M:*` any)
 //!
 //! Path = what the app does after loading a phase-4 save: `KontorView`, then `EndTurn` (settlement, year end,
 //! compaction, year + 1, city_growth), stopped where the original autosaves. `MAD_NO_KONTOR=1` skips the KontorView
-//! draws. Answers: Gift = `MAD_GIFT` (default 2), JuryBribe = 0, everything else 0.
+//! draws. Answers: Gift = `MAD_GIFT` (default 2), JuryBribe = 0, everything else 0; `MAD_LAST=1` answers like the
+//! long-run harness `longrun.sh` (a bullet menu gets its last line). `MAD_DUMP=1` prints every differing byte.
 use mad_sim::heap;
 use mad_sim::state::*;
 use mad_sim::{Ask, Choices, Event};
@@ -38,11 +43,26 @@ struct Log {
 }
 impl Choices for Log {
     fn ask(&mut self, q: &Ask) -> u32 {
+        let last = std::env::var("MAD_LAST").is_ok();
         let a = match q {
+            Ask::Gift { .. } if last => 3,
             Ask::Gift { .. } => self.gift,
+            _ if !last => 0,
+            Ask::Match { .. } | Ask::GiveUpCourtship { .. } | Ask::AttendAuction { .. } | Ask::BuyCastle { .. } => 1,
+            Ask::FencingLesson { .. } | Ask::LoanOffer { .. } | Ask::OccupyCastle { .. } | Ask::AcceptDuel { .. } => 1,
+            Ask::CanonVeto { .. } | Ask::BlackmailCanon { .. } | Ask::JudgeVote { .. } | Ask::BlackmailVerdict { .. } => 1,
+            Ask::Plea => 8,
+            Ask::WeddingFeast { .. } => 4,
+            Ask::Building { .. } => 5,
+            Ask::Sentence { .. } => 6,
+            Ask::SiegeWon { .. } => 2,
+            Ask::ContinueSiege { .. } => 1,
+            Ask::Vote { candidates, .. } => candidates.len().saturating_sub(1) as u32,
+            Ask::PickDirector { candidates, .. } => candidates.len() as u32,
             _ => 0,
         };
-        self.asks.push(format!("{q:?} -> {a}"));
+        let s = format!("{q:?}");
+        self.asks.push(format!("{} -> {a}", &s[..s.len().min(200)]));
         a
     }
 }
@@ -53,7 +73,6 @@ struct Run {
     events: Vec<Event>,
     /// RNG state right before city_growth
     s_cg: u32,
-    draws_before_cg: u64,
 }
 
 fn run_path(before: &[u8], s0: u32, gift: u32, kontor: bool) -> Run {
@@ -64,6 +83,7 @@ fn run_path(before: &[u8], s0: u32, gift: u32, kontor: bool) -> Run {
     // a year-start autosave (phase 0): the turn start comes first; a prisoner's turn is skipped (no Kontor, no
     // settlement), as `State::run` does it
     let skipped = st.phase == 0 && st.prison_check(h);
+    st.prison_last = skipped;
     if st.phase == 0 && !skipped {
         ev.extend(st.turn_start(h));
     }
@@ -93,14 +113,7 @@ fn run_path(before: &[u8], s0: u32, gift: u32, kontor: bool) -> Run {
     st.year += 1;
     let s_cg = st.rng.s;
     st.city_growth();
-    // draw count: steps from s0 to s_cg
-    let mut n = 0u64;
-    let mut s = s0;
-    while s != s_cg && n < 50_000_000 {
-        s = s.wrapping_mul(A).wrapping_add(C);
-        n += 1;
-    }
-    Run { st, asks: ch.asks, events: ev, s_cg, draws_before_cg: n }
+    Run { st, asks: ch.asks, events: ev, s_cg }
 }
 
 fn blk(d: &[u8], i: usize) -> &[u8] {
@@ -114,15 +127,30 @@ fn blk(d: &[u8], i: usize) -> &[u8] {
 fn score(ours: &[u8], theirs: &[u8]) -> (usize, usize) {
     let mut diff = 0;
     let mut total = 0;
+    let dump = std::env::var("MAD_DUMP").is_ok();
     for i in [1, 2, 4, 5, 6, 9, 10, 11] {
         let (a, b) = (blk(ours, i), blk(theirs, i));
         // person bytes 0x09..0x0B hold a runtime pointer the original writes (not game state)
-        diff += a.iter().zip(b).enumerate().filter(|(k, (x, y))| x != y && !(i == 1 && (9..12).contains(&(k % 0xF8)))).count();
+        for (k, (x, y)) in a.iter().zip(b).enumerate() {
+            if x != y && !(i == 1 && (9..12).contains(&(k % 0xF8))) {
+                diff += 1;
+                if dump {
+                    println!("DUMP block {i} off {k:#x} ours {x} theirs {y}");
+                }
+            }
+        }
         total += a.len();
     }
     let used = rd32(blk(theirs, 8), 0) as usize;
     let (a, b) = (&blk(ours, 3)[..used.min(0x2710)], &blk(theirs, 3)[..used.min(0x2710)]);
-    diff += a.iter().zip(b).filter(|(x, y)| x != y).count();
+    for (k, (x, y)) in a.iter().zip(b).enumerate() {
+        if x != y {
+            diff += 1;
+            if dump {
+                println!("DUMP heap off {k:#x} (rec {} byte {}) ours {x} theirs {y}", k / 8, k % 8);
+            }
+        }
+    }
     total += used;
     (diff, total)
 }
@@ -156,8 +184,11 @@ fn find_cg(before: &[u8], after: &[u8]) -> Vec<u32> {
                 for &(p0, p1, dr, e) in want.iter() {
                     s = s.wrapping_mul(A).wrapping_add(C);
                     let g = 1000 + ((s >> 16) & 0x7FFF) % 50;
-                    // a city that lost people during the year end (disaster, siege) grew from another base: skip it
-                    if p1 >= p0 && (p0 as u64 * g as u64 / 1000) as u32 != p1 {
+                    // a city that lost people during the year end (disaster, siege) grew from a smaller base: accept
+                    // growth from any x <= p0 (rules-74 §5, 1777)
+                    let from = |x: u32| (x as u64 * g as u64 / 1000) as u32;
+                    let x = ((p1 as u64 * 1000).div_ceil(g as u64)) as u32;
+                    if from(p0) != p1 && !(x <= p0 && from(x) == p1) {
                         ok = false;
                         break;
                     }
@@ -226,7 +257,14 @@ fn diff_full(before: &[u8], after: &[u8], s0: u32, gift: u32, kontor: bool) {
     }
     let theirs = State::from_game_dat(after, 1).expect("parse after");
     let st = &r.st;
-    println!("\nrng before city_growth: ours {:#010x} after {} draws", r.s_cg, r.draws_before_cg);
+    // draw count: steps from s0 to s_cg
+    let mut n = 0u64;
+    let mut s = s0;
+    while s != r.s_cg && n < 50_000_000 {
+        s = s.wrapping_mul(A).wrapping_add(C);
+        n += 1;
+    }
+    println!("\nrng before city_growth: ours {:#010x} after {n} draws", r.s_cg);
     println!("year/current/phase: ours {}/{}/{} theirs {}/{}/{}", st.year, st.current, st.phase, theirs.year, theirs.current, theirs.phase);
     let (d, t) = score(&ours, after);
     println!("score: {d} differing bytes of {t}");
@@ -372,6 +410,54 @@ fn main() {
                     e = e.wrapping_mul(A).wrapping_add(C);
                 }
                 println!("state before {s:#010x} after {e:#010x}");
+            }
+        }
+        Some("list") => {
+            for p in &args[2..] {
+                let st = State::from_game_dat(&rd(p), 1).expect("parse");
+                let hs: Vec<String> = st
+                    .humans()
+                    .map(|h| {
+                        let pr: Vec<u8> = [20u8, 21].iter().filter_map(|&t| st.heap.find(t, h as u8, heap::ANY).map(|i| st.heap.recs[i][3] + 1)).collect();
+                        format!("{h}:cash{}:nw{}:prison{:?}", st.persons[h].cash(), st.net_worth(h), pr)
+                    })
+                    .collect();
+                println!("{p} {} {} {} {}", st.year, st.phase, st.current, hs.join(" "));
+            }
+        }
+        Some("batch") => {
+            let kmax: u64 = args[2].parse().unwrap();
+            let (before, after) = (rd(&args[3]), rd(&args[4]));
+            let f = find_cg(&before, &after);
+            if f.is_empty() {
+                println!("RESULT {} no-cg", args[3]);
+                return;
+            }
+            let threads = std::thread::available_parallelism().map_or(8, |n| n.get()) as u64;
+            let before = std::sync::Arc::new(before);
+            let after = std::sync::Arc::new(after);
+            for &s_cg in &f {
+                let mut hs = vec![];
+                for t in 0..threads {
+                    let (b, a) = (before.clone(), after.clone());
+                    hs.push(std::thread::spawn(move || {
+                        let mut out = vec![];
+                        let mut k = t;
+                        while k < kmax {
+                            let s = back(s_cg, k);
+                            if let Ok(r) = std::panic::catch_unwind(|| run_path(&b, s, gift, kontor))
+                                && r.s_cg == s_cg
+                            {
+                                out.push((score(&r.st.to_game_dat(), &a).0, k, s));
+                            }
+                            k += threads;
+                        }
+                        out
+                    }));
+                }
+                let mut all: Vec<(usize, u64, u32)> = hs.into_iter().flat_map(|h| h.join().unwrap()).collect();
+                all.sort();
+                println!("RESULT {} s_cg {s_cg:#010x} hits {} best {:?}", args[3], all.len(), all.iter().take(3).collect::<Vec<_>>());
             }
         }
         _ => eprintln!("usage: see source"),

@@ -1,6 +1,44 @@
 use super::*;
 use crate::Auto;
 
+/// rules-74 §1: `init_wealth` uses `clamp0(raw net worth)` (1783/1785: cash −310 273, target 20 000 → +4 000),
+/// `IDIV` truncation (1713) and a 32-bit wrapping product (pct 100, NW 25 million: the product wraps negative, so
+/// cash is added up to the cap instead of paid).
+#[test]
+fn rules74_s1_init_wealth_clamp_and_wrap() {
+    let mut st = State::blank(1);
+    person(&mut st, 0, 0, 15);
+    st.globals.set_office_wealth(0, 20_000);
+    st.persons[0].set_cash_raw(-310_273);
+    st.init_wealth(0, 20, 7000);
+    assert_eq!(st.persons[0].cash(), -306_273);
+    // 20·(0 − 8 315)/100 = −1 663
+    st.globals.set_office_wealth(0, 8_315);
+    st.persons[0].set_cash_raw(-4);
+    st.init_wealth(0, 20, 7000);
+    assert_eq!(st.persons[0].cash(), 1_659);
+    st.globals.set_office_wealth(0, 0);
+    st.persons[0].set_cash_raw(25_000_000);
+    st.init_wealth(0, 100, 10_000_000);
+    assert_eq!(st.persons[0].cash(), 9_999_999);
+}
+
+/// rules-74 §2.1: a person named by a live type-44 record is never replaced by the turnover.
+#[test]
+fn rules74_s2_1_turnover_type44_blocks() {
+    let mut st = State::new_world(5);
+    for x in st.computers().collect::<Vec<_>>() {
+        if let Some(i) = st.heap.alloc(44, NONE, NONE, 5) {
+            st.heap.recs[i][4] = x as u8;
+        }
+    }
+    let mut ev = vec![];
+    for _ in 0..20 {
+        st.turnover(&mut ev);
+    }
+    assert!(!ev.iter().any(|e| matches!(e, Event::PersonReplaced { .. })));
+}
+
 fn person(st: &mut State, i: usize, loc: u8, idx: u8) {
     st.person_init(i, 0, 0, 0);
     st.persons[i].set_loc(loc);

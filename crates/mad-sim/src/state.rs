@@ -352,6 +352,9 @@ pub struct State {
     pub last_aux: [u8; 2],
     /// Informant film gate of this turn end (rules-21 §4.1): one roll per human turn end, at most one film
     pub informant_gate: bool,
+    /// The last human of the year was in prison (`0x2D750` ran, rules-74 §4): the castle-lot owner byte is the
+    /// stale 57. Not saved.
+    pub prison_last: bool,
     /// the person last drawn for a fate event (report aid, not saved)
     pub last_person: u8,
     /// amount a fate text shows that was not paid (kinds 50, 54); -1 when unused (report aid, not saved)
@@ -414,6 +417,7 @@ impl State {
             last_pick: 0xFF,
             last_aux: [0xFF; 2],
             informant_gate: false,
+            prison_last: false,
             last_person: 0xFF,
             last_amount: -1,
             priv_cost: None,

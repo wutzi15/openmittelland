@@ -363,8 +363,9 @@ impl State {
                 }
                 self.castles[k].acc = 0;
             }
-            // 3 purchase interest
-            if !self.heap.has_key(16, pi as u8) {
+            // 3 purchase interest; the lot lookup matches owner = property owner (rules-07 §3b (5) step 2), so a lot
+            // with the stale owner 57 (rules-74 §4) is not found and does not block a second one
+            if self.heap.find(16, o as u8, pi as u8).is_none() {
                 let ints: Vec<usize> = self.heap.all(17, ANY, pi as u8).into_iter().take(6).collect();
                 let cand = ints
                     .iter()
@@ -439,9 +440,13 @@ impl State {
             if after > before {
                 self.pay(o, (after - before) as i32);
             }
-            if kind == KIND_CASTLE && let Some(w) = self.heap.find(3, NOBODY, ANY) && !self.heap.has_key(16, pi as u8) && self.r(100) < 5 {
-                // rules-07 §3b (3): the sale record gets counter 100, so the same year end's record pass keeps it
-                self.heap.alloc(16, o as u8, pi as u8, 100);
+            if kind == KIND_CASTLE && let Some(w) = self.heap.find(3, NOBODY, ANY) && self.heap.find(16, o as u8, pi as u8).is_none() && self.r(100) < 5 {
+                // rules-07 §3b (3): the sale record gets counter 100, so the same year end's record pass keeps it.
+                // Owner = the stale stack byte `[ebp-0x48]` (rules-74 §4): `rec_new`'s type 0x39 = 57 when the last
+                // human sat in prison. SPEC-GAP: after a played turn it is a leftover of `turn_end_settlement`
+                // (jury handle or older), not traced; the castle owner is used there.
+                let owner = if self.prison_last { 57 } else { o as u8 };
+                self.heap.alloc(16, owner, pi as u8, 100);
                 let year = self.year as i32 + self.heap.recs[w][3] as i32;
                 ev.push(Event::WorldText { text: 0xC1E60, args: vec![place, WArg::Num(year)] });
             }
@@ -559,6 +564,25 @@ mod tests {
             }
         }
         assert!(hits > 0, "no lot created in 400 worlds");
+    }
+
+    /// rules-74 §4: in a prisoner year the lot's owner byte is the stale 57 (`rec_new`'s type 0x39 of the prison
+    /// report). [R] 1794 (auto-247).
+    #[test]
+    fn rules74_s4_prisoner_year_lot_owner_57() {
+        for seed in 1..400u32 {
+            let mut st = State::new_world(seed);
+            st.prison_last = true;
+            st.heap.alloc(3, NOBODY, NONE, 3);
+            let mut ev = vec![];
+            st.computer_castles(&mut crate::Auto, &mut ev);
+            let lots = st.heap.all(16, ANY, ANY);
+            if !lots.is_empty() {
+                assert!(lots.iter().all(|&i| st.heap.recs[i][1] == 57));
+                return;
+            }
+        }
+        panic!("no lot created in 400 worlds");
     }
 
     /// A troop order whose target byte names no castle, camp or county is infeasible (byte 2 + 14 overflowed).

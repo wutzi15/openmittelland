@@ -1,5 +1,46 @@
 use super::*;
 
+/// rules-74 §2.3: the aftermath draws `rand(10)` also when the counter just reached 0; a hit then extends the
+/// record to counter 1, a miss deletes it. The plague product `pop·95` wraps in 32 bits.
+#[test]
+fn rules74_s2_3_aftermath_draws_at_zero() {
+    let (mut hit, mut miss) = (false, false);
+    for s in 0..200u32 {
+        let mut st = State::new_world(1);
+        st.rng.s = s;
+        let mut pred = st.rng;
+        let r = pred.n(10);
+        let i = st.heap.alloc(2, NOBODY, 3, 1).unwrap();
+        st.heap.recs[i][4] = 1;
+        st.disaster_aftermath();
+        assert_eq!(st.rng, pred, "one draw at counter 0");
+        if r < 2 {
+            hit = true;
+            assert_eq!(st.heap.find(2, NOBODY, 3).map(|i| st.heap.recs[i][3]), Some(1));
+        } else {
+            miss = true;
+            assert!(st.heap.find(2, NOBODY, 3).is_none());
+        }
+    }
+    assert!(hit && miss);
+    // plague hit on 50 million: (50 000 000·95 mod 2^32) / 100
+    for s in 0..200u32 {
+        let mut st = State::new_world(1);
+        st.rng.s = s;
+        if st.rng.n(10) >= 2 {
+            continue;
+        }
+        st.rng.s = s;
+        st.cities[3].set_population(50_000_000);
+        let i = st.heap.alloc(2, NOBODY, 3, 5).unwrap();
+        st.heap.recs[i][4] = 2;
+        st.disaster_aftermath();
+        assert_eq!(st.cities[3].population(), 50_000_000u32.wrapping_mul(95) / 100);
+        return;
+    }
+    panic!("no hit");
+}
+
 /// Soak regression: the plague aftermath's `pop * 95 / 100` on a late-game population (over 45 million)
 /// must not overflow (found in year 1993, seed 35 of `soak`). Counter 100: the record outlives the loop.
 #[test]

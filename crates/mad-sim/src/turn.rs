@@ -175,7 +175,8 @@ impl State {
             match self.phase {
                 0 => {
                     ev.push(Event::TurnStart { person: h as u8, year: self.year });
-                    if self.prison_check(h) {
+                    self.prison_last = self.prison_check(h);
+                    if self.prison_last {
                         // house rule `rival_traders`: the computers' year goes on (nothing without the rule)
                         if self.year > 1600 {
                             self.rivals_sell();
