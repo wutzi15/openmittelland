@@ -326,6 +326,15 @@ pub const OPT_ANNOUNCE: u16 = 0x100;
 pub const OPT_BRIBE_COURT: u16 = 0x200;
 pub const OPT_END_1800: u16 = 0x400;
 
+/// Key of the person iterator (rules-75 §1.1): place (+0x0F), church nibble set, office (+0x11), human; None = any.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct PFilter {
+    pub loc: Option<u8>,
+    pub church: Option<bool>,
+    pub office: Option<u8>,
+    pub human: Option<bool>,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct State {
     pub names: [[u8; 24]; 32],
@@ -355,6 +364,9 @@ pub struct State {
     /// The last human of the year was in prison (`0x2D750` ran, rules-74 §4): the castle-lot owner byte is the
     /// stale 57. Not saved.
     pub prison_last: bool,
+    /// The shared person iterator of `person_first`/`person_next`/`person_pick_random` (`0xEF47C..`, rules-75 §1.1):
+    /// filter and slot. Only the year-end record pass reads it back. Not saved.
+    pub piter: (PFilter, u8),
     /// the person last drawn for a fate event (report aid, not saved)
     pub last_person: u8,
     /// amount a fate text shows that was not paid (kinds 50, 54); -1 when unused (report aid, not saved)
@@ -418,6 +430,7 @@ impl State {
             last_aux: [0xFF; 2],
             informant_gate: false,
             prison_last: false,
+            piter: (PFilter::default(), PERSONS as u8),
             last_person: 0xFF,
             last_amount: -1,
             priv_cost: None,
@@ -451,6 +464,28 @@ impl State {
     }
     pub fn computers(&self) -> impl Iterator<Item = usize> + '_ {
         (0..PERSONS).filter(|&i| self.persons[i].used() && !self.persons[i].human())
+    }
+    fn pmatch(&self, x: usize, f: PFilter) -> bool {
+        let p = &self.persons[x];
+        p.used() && f.loc.is_none_or(|l| p.loc() == l) && f.church.is_none_or(|c| p.church() == c) && f.office.is_none_or(|o| p.idx() == o) && f.human.is_none_or(|h| p.human() == h)
+    }
+    /// `person_first` (0x433E0): the first match from slot 0; the slot stays at the hit, or at 0xC0 without one.
+    pub fn person_first(&mut self, f: PFilter) -> Option<usize> {
+        self.piter = (f, 0);
+        if self.pmatch(0, f) { Some(0) } else { self.person_next() }
+    }
+    /// `person_next` (0x434E0): the next match after the slot with the iterator's filter. Slots past the table never
+    /// match [G, rules-75 §1.3].
+    pub fn person_next(&mut self) -> Option<usize> {
+        let (f, s) = self.piter;
+        let hit = (s as usize + 1..PERSONS).find(|&x| self.pmatch(x, f));
+        self.piter.1 = hit.unwrap_or(PERSONS) as u8;
+        hit
+    }
+    /// A scan of all persons matching `f` (person_pick_random and the full loops): the iterator ends at 0xC0.
+    pub fn person_scan(&mut self, f: PFilter) -> Vec<usize> {
+        self.piter = (f, PERSONS as u8);
+        (0..PERSONS).filter(|&x| self.pmatch(x, f)).collect()
     }
     pub fn props_of(&self, owner: usize, kind: u8) -> impl Iterator<Item = usize> + '_ {
         (0..PROPS).filter(move |&i| {

@@ -7,11 +7,14 @@ impl State {
     /// Year-end record pass (rules-04b §3.6): over the computer persons in slot order (`person_find_first(…,
     /// controller 0)`), each person's live records in heap order. Year-end parity run 1619 (docs/FIDELITY.md): the
     /// original's mistress ticks run keeper by keeper in slot order, not in heap order.
+    /// rules-75 §1.2: the outer loop's `person_next` uses the iterator the handlers share, so a handler that finished a
+    /// scan ends the pass after the current owner, and one that left a hit continues with its own filter.
     pub fn computer_record_pass(&mut self, ch: &mut dyn Choices, ev: &mut Vec<Event>) {
-        for o in self.computers().collect::<Vec<_>>() {
+        let mut next = self.person_first(PFilter { human: Some(false), ..PFilter::default() });
+        while let Some(o) = next {
             let mut i = 0;
             while i < self.heap.recs.len() {
-                if self.heap.live(i) && self.heap.recs[i][1] as usize == o && self.persons[o].used() && !self.persons[o].human() {
+                if self.heap.live(i) && self.heap.recs[i][1] as usize == o && self.persons[o].used() {
                     let r = &mut self.heap.recs[i];
                     r[3] = r[3].wrapping_sub(1);
                     match r[0] {
@@ -38,6 +41,7 @@ impl State {
                 }
                 i += 1;
             }
+            next = self.person_next();
         }
     }
 

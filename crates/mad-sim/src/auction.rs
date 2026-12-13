@@ -91,6 +91,14 @@ impl State {
         }
     }
 
+    /// rules-75 §2.3: residence and castle lots credit the property's current owner, not the record's owner byte.
+    fn credit_owner(&mut self, b: usize, price: i32) {
+        let o = self.props[b].owner() as usize;
+        if o < PERSONS {
+            self.add_cash(o, price);
+        }
+    }
+
     fn may_bid(&self, p: usize, need: Need, price: i32) -> bool {
         let ok = match need {
             Need::Any => true,
@@ -122,50 +130,56 @@ impl State {
             let l = self.r(300) as i64 * s as i64 / 100;
             comp.push(p.map(|p| (p, l)));
         }
-        let (mut price, mut high, mut hammer, mut tick) = (s, None::<usize>, 0, 0);
+        // tick order of rules-75 §2.2
+        let (mut price, mut high, mut hammer, mut tick, mut phase) = (s, None::<usize>, 0, 0, 0u8);
         // the auctioneer's strip (rules-25 §1): `f` next frame, `bank` loaded bank
         let (mut strip, mut fresh, mut blow, mut f, mut bank) = (vec![], 0usize, false, 1u8, 0u16);
         loop {
+            // 1. phase 0: opening line; 1: an idle line rand(16); 2: back to 1
+            if phase == 1 {
+                self.r(16);
+            }
+            phase = 1;
+            // 2. key read
             let mut bidder = None;
-            if price < 4 * s {
-                let k = ch.ask(&Ask::AuctionTick { lot, price, high: high.map(|h| h as u8), pic, strip: strip.clone(), fresh: fresh as u8, blow, hammer: if blow { hammer as u8 } else { 0 } }) as usize;
-                (fresh, blow) = (strip.len(), false);
-                if k >= 1 && k <= humans.len() {
-                    let h = humans[k - 1];
-                    // the refusal reason, checks in this order [UNVERIFIED]
-                    let text = if pressed[k - 1] {
-                        Some(0xBAC1C)
-                    } else if self.in_prison(h) {
-                        Some(0xBAD48)
-                    } else if !self.may_bid(h, need, i32::MIN) {
-                        Some(if matches!(need, Need::Port) { 0xBACD8 } else { 0xBABB0 })
-                    } else if self.persons[h].cash() < price {
-                        Some(0xBAC78)
-                    } else {
-                        None
-                    };
-                    pressed[k - 1] = true;
-                    match text {
-                        Some(text) => _ = ch.ask(&Ask::AuctionRefused { person: h as u8, text, city: if let Need::BranchIn(c) = need { c as u8 } else { 0 } }),
-                        None if high != Some(h) => bidder = Some(h),
-                        None => {}
-                    }
-                }
-                if bidder.is_none() {
-                    let j = self.r(6) as usize;
-                    if let Some((p, l)) = comp[j]
-                        && high != Some(p) && price as i64 <= l {
-                            bidder = Some(p);
-                        }
-                }
-                // Esc (rules-39 §9): the tick's rand(6) and rand(100) are drawn, the computer bid is dropped and the
-                // lot ends unsold, high bidder or not
-                if k == crate::AUCTION_ESC as usize {
-                    self.r(100);
-                    return None;
+            let k = ch.ask(&Ask::AuctionTick { lot, price, high: high.map(|h| h as u8), pic, strip: strip.clone(), fresh: fresh as u8, blow, hammer: if blow { hammer as u8 } else { 0 } }) as usize;
+            (fresh, blow) = (strip.len(), false);
+            if k >= 1 && k <= humans.len() {
+                let h = humans[k - 1];
+                // the refusal reason, checks in this order [UNVERIFIED]
+                let text = if pressed[k - 1] {
+                    Some(0xBAC1C)
+                } else if self.in_prison(h) {
+                    Some(0xBAD48)
+                } else if !self.may_bid(h, need, i32::MIN) {
+                    Some(if matches!(need, Need::Port) { 0xBACD8 } else { 0xBABB0 })
+                } else if self.persons[h].cash() < price {
+                    Some(0xBAC78)
+                } else {
+                    None
+                };
+                pressed[k - 1] = true;
+                match text {
+                    Some(text) => _ = ch.ask(&Ask::AuctionRefused { person: h as u8, text, city: if let Need::BranchIn(c) = need { c as u8 } else { 0 } }),
+                    None if high != Some(h) => bidder = Some(h),
+                    None => {}
                 }
             }
-            match bidder {
+            // 3. a computer candidate (no cash or branch test)
+            if bidder.is_none() {
+                let j = self.r(6) as usize;
+                if let Some((p, l)) = comp[j]
+                    && high != Some(p) && price as i64 <= l {
+                        bidder = Some(p);
+                    }
+            }
+            // 4. the cap, after the draw
+            if price >= 4 * s {
+                bidder = None;
+            }
+            // Esc (rules-39 §9): the bid is dropped, the no-bid tick's rand(100) drawn, the lot ends unsold
+            let esc = k == crate::AUCTION_ESC as usize;
+            match bidder.filter(|_| !esc) {
                 Some(b) => {
                     price += increment(price);
                     high = Some(b);
@@ -182,11 +196,14 @@ impl State {
                         strip.push((bank, 1, t3));
                         f = t3;
                     }
+                    phase = 2;
                 }
-                None if tick >= 2 => {
-                    high?;
-                    if self.r(100) < 70 {
-                        let nb = 0xD5 + (high.unwrap_or(0) % 4) as u16;
+                None => {
+                    let r = self.r(100);
+                    if (r < 70 && tick > 1) || esc {
+                        let h = high.filter(|_| !esc)?;
+                        self.r(2); // the hammer text 0xB6EB4[2·hammer + rand(2)]
+                        let nb = 0xD5 + (h % 4) as u16;
                         let to = AUCTIONEER[(nb - 0xD5) as usize][hammer.min(2)];
                         if f < to {
                             strip.push((nb, f, to));
@@ -195,9 +212,9 @@ impl State {
                         bank = nb;
                         blow = true;
                         hammer += 1;
+                        phase = 2;
                     }
                 }
-                None => {}
             }
             if hammer == 3 {
                 return high.map(|h| (h, price));
@@ -329,26 +346,23 @@ impl State {
                     let c = self.props[b].loc() as usize;
                     let base = ((self.props[b].residence() & 0x0F) as i64 * 4 + 80) * self.residence_value_of(b) / 100;
                     if let Some((w, price)) = if attend { self.bid(base, Need::BranchIn(c), n as u8, 0x160 + (self.props[b].residence() & 0x0F), ch) } else { None } {
+                        // rules-75 §3: the winner's branch there first, then pay, the money to the branch's current
+                        // owner (§2.3), the seller's `set_residence(b, 0xFFFF)`, then the winner's side
+                        let wb = self.branch_at(w, c);
                         self.pay(w, price);
-                        self.add_cash(seller, price);
+                        self.credit_owner(b, price);
                         let res = self.props[b].residence();
-                        // the seller's branch loses it through `set_residence` 0x520A0 (rules-11): his favour falls in
-                        // the city, county and principality. [R] 1611 and 1641 of the passive long run (33 and 40
-                        // persons, exact values); the winner's side shows no favour change. SPEC-GAP: rules-08 does
-                        // not name the call (RE question in docs/FIDELITY.md "A/B comparisons 2026-12b").
                         self.set_residence(b, 0xFFFF);
                         let sold = Event::AuctionSold { lot: n as u8, winner: w as u8, price, kind: 14, loc: c as u8, count: 0, typ: 0, word: res };
-                        if let Some(wb) = self.branch_at(w, c) {
+                        // a computer winner without a branch in the city gets nothing installed
+                        if let Some(wb) = wb {
                             if self.persons[w].human() && self.props[wb].has_residence() {
                                 // [L, reads as a bug]: paid either way, the new residence installed anyway
                                 let take_new = ch.ask(&Ask::ResidenceSwap { branch: wb as u8, new_word: res }) == 0;
-                                let old = self.residence_value_of(wb);
-                                self.props[wb].set_residence(res);
-                                let new = self.residence_value_of(wb);
-                                self.add_cash(w, if take_new { old } else { new } as i32);
-                            } else {
-                                self.props[wb].set_residence(res);
+                                let v = if take_new { self.residence_value_of(wb) } else { self.residence_value_word(c, res) };
+                                self.add_cash(w, v as i32);
                             }
+                            self.set_residence(wb, res);
                         }
                         self.hall_line(ch, 2, 0x160 + (res & 0x0F), 14, seller as u8, w as u8, [res as i32, 0, c as i32, price]);
                         ev.push(sold);
@@ -360,7 +374,7 @@ impl State {
                     let base = self.property_value(b) * 3 / 2;
                     if let Some((w, price)) = if attend { self.bid(base, Need::Any, n as u8, 0x15C + self.props[b].loc() as u16, ch) } else { None } {
                         self.pay(w, price);
-                        self.add_cash(seller, price);
+                        self.credit_owner(b, price);
                         self.props[b].set_owner(w as u8);
                         self.hall_line(ch, 2, 0x15C + self.props[b].loc() as u16, 16, seller as u8, w as u8, [0, 0, self.props[b].loc() as i32, price]);
                         ev.push(Event::AuctionSold { lot: n as u8, winner: w as u8, price, kind: 16, loc: self.props[b].loc(), count: 0, typ: 0, word: 0 });
@@ -385,6 +399,85 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// rules-75 §2.2: without bidders every tick draws rand(6) and rand(100), from the second tick on also the idle
+    /// line's rand(16); the lot ends unsold only at r < 70 from the third tick.
+    #[test]
+    fn rules75_s2_2_no_bid_tick_draws() {
+        let mut st = State::blank(7);
+        let mut r = st.rng;
+        for _ in 0..6 {
+            r.n(10);
+            r.n(300);
+        }
+        let mut tick = 0;
+        loop {
+            if tick > 0 {
+                r.n(16);
+            }
+            r.n(6);
+            if r.n(100) < 70 && tick > 1 {
+                break;
+            }
+            tick += 1;
+        }
+        assert_eq!(st.bid(300, Need::Any, 0, 0x15A, &mut crate::Auto), None);
+        assert!(st.rng == r);
+    }
+
+    /// rules-75 §2.3: a castle lot's money goes to the property's current owner, not to the record's owner byte.
+    #[test]
+    fn rules75_s2_3_lot_money_to_owner() {
+        for seed in 1..300 {
+            let mut st = State::new_game(seed, 3, &[crate::world::HumanSetup::test(1)]).unwrap();
+            st.year = 1620;
+            st.heap.alloc(3, NOBODY, NONE, 0);
+            let Some(b) = (0..PROPS).find(|&i| st.props[i].kind() == KIND_CASTLE && (st.props[i].owner() as usize) < PERSONS) else { continue };
+            let o = st.props[b].owner() as usize;
+            let rec = (0..PERSONS).find(|&x| x != o && st.persons[x].used() && !st.persons[x].human()).unwrap();
+            st.heap.alloc(16, rec as u8, b as u8, 0);
+            let (co, cr) = (st.persons[o].cash(), st.persons[rec].cash());
+            let mut ev = vec![];
+            st.auction_settle(&mut crate::Auto, &mut ev);
+            if let Some((w, price)) = ev.iter().find_map(|e| if let Event::AuctionSold { kind: 16, winner, price, .. } = e { Some((*winner as usize, *price)) } else { None }) {
+                if w == o || w == rec {
+                    continue;
+                }
+                assert_eq!((st.persons[o].cash(), st.persons[rec].cash()), (co + price, cr), "seed {seed}");
+                return;
+            }
+        }
+        panic!("no castle sold");
+    }
+
+    /// rules-75 §3: a computer winner with a branch in the lot's city gets the word through `set_residence` (favour
+    /// changes at the place).
+    #[test]
+    fn rules75_s3_winner_set_residence() {
+        for seed in 1..400 {
+            let mut st = State::new_game(seed, 3, &[crate::world::HumanSetup::test(1)]).unwrap();
+            st.year = 1620;
+            st.heap.alloc(3, NOBODY, NONE, 0);
+            let Some(b) = (0..PROPS).find(|&i| st.props[i].kind() == KIND_BRANCH && !st.persons[st.props[i].owner() as usize].human()) else { continue };
+            st.props[b].set_residence(0x000F);
+            let (o, c) = (st.props[b].owner() as usize, st.props[b].loc() as usize);
+            st.heap.alloc(14, o as u8, b as u8, 0);
+            let before = st.clone();
+            let mut ev = vec![];
+            st.auction_settle(&mut crate::Auto, &mut ev);
+            let Some(w) = ev.iter().find_map(|e| if let Event::AuctionSold { kind: 14, winner, .. } = e { Some(*winner as usize) } else { None }) else { continue };
+            if st.persons[w].human() || w == o {
+                continue;
+            }
+            let Some(wb) = before.branch_at(w, c).filter(|&wb| before.props[wb].residence() == 0xFFFF) else { continue };
+            assert_eq!(st.props[wb].residence(), 0x000F, "seed {seed}");
+            // +45 at the city from the winner's set_residence
+            let Some(x) = (0..PERSONS).find(|&x| x != o && x != w && st.persons[x].used() && st.persons[x].loc() as usize == c && before.persons[x].favour(w) < 50) else { continue };
+            assert!(st.persons[x].favour(w) > before.persons[x].favour(w), "seed {seed}");
+            return;
+        }
+        panic!("no computer winner with a branch in the city");
+    }
 
     /// rules-12: a type-3 record with counter 1 makes the herald call at year end, any other counter does not.
     #[test]

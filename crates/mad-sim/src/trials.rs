@@ -37,19 +37,22 @@ impl State {
     /// §3.2 court seats (judge, assessor, assessor) with the vacant-seat rule.
     fn court(&mut self, d: usize, pl: usize) -> [usize; 3] {
         let l = self.persons[d].loc() as usize;
-        let base: [Option<usize>; 3] = match l {
-            0..=9 => [self.holder(l, 4), self.holder(N[l], 4), self.holder(N[N[l]], 4)],
+        let locs = match l {
+            0..=9 => [l, N[l], N[N[l]]],
             10..=12 => {
                 let c = N[3 * (l - 10) + 1];
-                [self.holder(l, 4), self.holder(c, 4), self.holder(N[c], 4)]
+                [l, c, N[c]]
             }
             _ => {
                 // c is the location 10..12, so (rand(2) + c) mod 3 = (k + 1 + rand(2)) mod 3 != k
                 let c = self.r(3) as usize;
                 let c2 = (c + 1 + self.r(2) as usize) % 3;
-                [self.holder(13, 4), self.holder(10 + c, 4), self.holder(10 + c2, 4)]
+                [13, 10 + c, 10 + c2]
             }
         };
+        // `person_first(loc, church 0, office 4, any)` per seat: the last lookup is left in the shared person iterator
+        // (rules-75 §1.4)
+        let base = locs.map(|l| self.person_first(PFilter { loc: Some(l as u8), church: Some(false), office: Some(4), human: None }));
         std::array::from_fn(|i| base[i..].iter().flatten().next().copied().unwrap_or(pl))
     }
 
@@ -89,6 +92,8 @@ impl State {
                         _ => {}
                     }
                     w[s] = x.clamp(0, 9999);
+                    // rules-75 §4: a computer side pays its witness money (`pay` 0x2936A) [R] 1707, 1856
+                    self.pay(p, w[s]);
                     invested.push(p as u8);
                 }
             }
@@ -292,6 +297,27 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// rules-75 §4: a computer plaintiff pays his witness money (`pay` 0x2936A), besides the bribe and the costs.
+    #[test]
+    fn rules75_s4_computer_witness_money_paid() {
+        let mut st = State::new_world(3);
+        let v: Vec<usize> = (0..PERSONS).filter(|&p| st.persons[p].used() && !st.persons[p].human() && !st.persons[p].has_office()).take(2).collect();
+        let (pl, d) = (v[0], v[1]);
+        assert!(st.spy_contract(pl, d).is_none());
+        let ri = st.heap.alloc(18, pl as u8, NONE, 0).unwrap();
+        st.heap.recs[ri][4] = d as u8;
+        // the first draws: the plaintiff's rand(10), rand(1000) (place 0: /3, no evidence)
+        let mut r = st.rng;
+        let w = ((1000 + 500 * r.ni(10) + r.ni(1000)) / 3).clamp(0, 9999);
+        let before = st.persons[pl].cash();
+        let mut ev = vec![];
+        st.trial(ri, &mut crate::Auto, &mut ev);
+        let x = ev.iter().find_map(|e| if let Event::TrialMoney { bribes, .. } = e { Some(bribes[0].1) } else { None }).unwrap();
+        let c = ev.iter().find_map(|e| match e { Event::TrialCosts { payer, amount, insured: false, .. } if *payer as usize == pl => Some(*amount), _ => None }).unwrap_or(0);
+        assert!(w > 0);
+        assert_eq!(st.persons[pl].cash(), before - w - x - c);
+    }
 
     /// rules-04b §3.2: an empty bench seats the plaintiff; §3.5 fines and record deletion.
     #[test]

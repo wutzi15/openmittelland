@@ -9,7 +9,7 @@ use crate::{Event, WArg};
 impl State {
     /// `person_pick_random(loc, computer)` (rules-24 §2): one `rand(count)` over computer persons whose place byte is `loc` (any place for None).
     pub fn pick_computer(&mut self, loc: Option<u8>) -> Option<usize> {
-        let pool: Vec<usize> = self.computers().filter(|&x| loc.is_none_or(|l| self.persons[x].loc() == l)).collect();
+        let pool = self.person_scan(PFilter { loc, human: Some(false), ..PFilter::default() });
         if pool.is_empty() {
             return None;
         }
@@ -438,6 +438,9 @@ impl State {
             return;
         }
         let mut w = 0u32;
+        // [ebp-0x30] (rules-75 §1.5): "v has a branch at a's place", set once here, overwritten by tries 1 and 7
+        let loc = self.persons[a].loc() as usize;
+        let mut mark = if loc < CITIES { self.branch_at(v, loc) } else { None };
         for _ in 0..10 {
             let c = self.r(10);
             let done = match c {
@@ -448,7 +451,7 @@ impl State {
                     true
                 }
                 1 => {
-                    self.revenge_military(a, v, ev);
+                    mark = self.revenge_military(a, v, ev);
                     false // the only case that never ends the year's revenge [C]
                 }
                 2 => {
@@ -457,7 +460,7 @@ impl State {
                     true
                 }
                 3 | 4 => self.npc_sue(a, v),
-                5 => match self.harass(a, v, &mut w, ev) {
+                5 => match self.harass(a, v, mark, &mut w, ev) {
                     Some(done) => done,
                     None => self.duel_challenge(a, v, ch), // rules-09 §4b row 8
                 },
@@ -466,7 +469,8 @@ impl State {
                     if !has(self, a, 28) {
                         false
                     } else {
-                        match self.pick_property(KIND_BRANCH, v) {
+                        mark = self.pick_property(KIND_BRANCH, v);
+                        match mark {
                             Some(x) if !self.city_blocked(self.props[x].loc() as usize) => {
                                 let c = self.props[x].loc();
                                 let army = (self.cities[c as usize].population() / 4) as u16;
@@ -503,9 +507,8 @@ impl State {
                 _ => {
                     // the denunciation (rules-45 §1): one computer person at the actor's place, the actor included,
                     // one rand(n) also for n = 1; a or v drawn ends the try undone
-                    let loc = self.persons[a].loc();
-                    let pool: Vec<usize> = self.computers().filter(|&x| self.persons[x].loc() == loc).collect();
-                    let rr = (!pool.is_empty()).then(|| pool[self.r(pool.len() as u32) as usize]);
+                    // `person_pick_random` runs the shared iterator to its end: the record pass ends (rules-75 §1.4)
+                    let rr = self.pick_computer(Some(self.persons[a].loc()));
                     match rr.filter(|&rr| rr != a && rr != v) {
                         Some(rr) => {
                             line(ev, 0xBFCFC, vec![WArg::P(a as u8), WArg::P(v as u8), WArg::P(rr as u8)]);
@@ -524,8 +527,9 @@ impl State {
         add_evidence(self, a, w);
     }
 
-    /// §4 case 1, military (never ends the year's revenge).
-    fn revenge_military(&mut self, a: usize, v: usize, ev: &mut Vec<Event>) {
+    /// §4 case 1, military (never ends the year's revenge). Returns the last `pick_property` result (rules-75 §1.5):
+    /// a's camp, else a's castle, else (a.loc >= 10) the property picked at place 14 + rand(7), else none.
+    fn revenge_military(&mut self, a: usize, v: usize, ev: &mut Vec<Event>) -> Option<usize> {
         let order = |st: &mut State, t: u8, home: usize, b4: u8, lo: u32, span: u32| {
             if let Some(i) = st.heap.alloc(t, a as u8, home as u8, 2) {
                 st.heap.recs[i][4] = b4;
@@ -543,6 +547,7 @@ impl State {
                 let c = self.r(3) as u8;
                 order(self, 54, k, c, 20, 40);
             }
+            Some(k)
         } else if let Some(k) = self.pick_property(KIND_CASTLE, a) {
             if let Some(cp) = self.pick_property(KIND_CAMP, v) {
                 let l = self.props[cp].loc() - 14;
@@ -556,16 +561,21 @@ impl State {
                     line(ev, 0xBFCC0, vec![WArg::P(a as u8), WArg::Loc(self.props[k].loc()), WArg::Num(nr as i32)]);
                 }
             }
+            Some(k)
         } else if self.persons[a].loc() >= 10 {
             let l = 14 + self.r(7) as u8;
             // every slot with place byte l, any kind and owner, one rand(count) (rules-40 §10)
             let at: Vec<usize> = (0..PROPS).filter(|&p| self.props[p].loc() == l).collect();
-            if !at.is_empty() {
-                let x = at[self.r(at.len() as u32) as usize];
-                if self.heap.find(17, a as u8, x as u8).is_none() {
-                    self.heap.alloc(17, a as u8, x as u8, 4);
-                }
+            if at.is_empty() {
+                return None;
             }
+            let x = at[self.r(at.len() as u32) as usize];
+            if self.heap.find(17, a as u8, x as u8).is_none() {
+                self.heap.alloc(17, a as u8, x as u8, 4);
+            }
+            Some(x)
+        } else {
+            None
         }
     }
 
@@ -585,12 +595,11 @@ impl State {
                 self.favour_decrease(v, a, 10);
                 if self.persons[v].has_office() {
                     let l = self.persons[v].loc();
-                    // every person at b's place (rules-39 §2: persons(loc, any, any, any))
-                    for x in 0..PERSONS {
-                        if self.persons[x].used() && self.persons[x].loc() == l {
-                            let d = 1 + self.ri(6);
-                            self.favour_decrease(v, x, d);
-                        }
+                    // every person at b's place (rules-39 §2: persons(loc, any, any, any)); the scan ends the year-end
+                    // record pass (rules-75 §1.4)
+                    for x in self.person_scan(PFilter { loc: Some(l), ..PFilter::default() }) {
+                        let d = 1 + self.ri(6);
+                        self.favour_decrease(v, x, d);
                     }
                 }
             }
@@ -599,29 +608,27 @@ impl State {
     }
 
     /// rules-09 §4b harassment (revenge c = 5): the first privilege held picks the row; a failed row
-    /// ends the try (`Some(false)`); no privilege falls through to the duel challenge (`None`).
-    fn harass(&mut self, a: usize, v: usize, w: &mut u32, ev: &mut Vec<Event>) -> Option<bool> {
+    /// ends the try (`Some(false)`), except row 14, which falls through to the row-15 test (rules-75 §1.5); no
+    /// privilege falls through to the duel challenge (`None`). `branch` is `[ebp-0x30]`, which tries 1 and 7 overwrite.
+    fn harass(&mut self, a: usize, v: usize, branch: Option<usize>, w: &mut u32, ev: &mut Vec<Event>) -> Option<bool> {
         let loc = self.persons[a].loc() as usize;
-        let branch = if loc < CITIES { self.branch_at(v, loc) } else { None };
         let pa = WArg::P(a as u8);
         let church_bit = |st: &State, w: &mut u32| if st.globals.b(0x85A24) != 0 { *w |= 0x08 };
-        if has(self, a, 14) {
-            if branch.is_none() || self.cities[loc].wage_level() >= 100 {
-                return Some(false);
-            }
+        // SPEC-GAP: the city fields read at a place >= 10 lie past the city table; treated as failing
+        if has(self, a, 14) && branch.is_some() && loc < CITIES && self.cities[loc].wage_level() < 100 {
             self.cities[loc].set_wage_level(100);
             line(ev, 2723, vec![pa, WArg::Loc(loc as u8)]);
         } else if has(self, a, 15) {
-            // unreachable in the original (14 and 15 share their condition), kept for completeness
-            if self.persons[v].loc() as usize != loc || loc >= CITIES || self.cities[loc].income_level() == 0 {
+            if self.persons[v].loc() as usize != loc || self.office_income(v) <= 0 || loc >= CITIES || self.cities[loc].income_level() == 0 {
                 return Some(false);
             }
             self.cities[loc].set_income_level(0);
-            if self.human_at(loc as u8) {
+            // `person_first(a.loc, any, any, human)`, left in the shared iterator (rules-75 §1.4)
+            if self.person_first(PFilter { loc: Some(loc as u8), human: Some(true), ..PFilter::default() }).is_some() {
                 line(ev, 3107, vec![pa, WArg::Loc(loc as u8)]);
             }
         } else if has(self, a, 17) {
-            if branch.is_none() || self.cities[loc].storage_level() >= 100 {
+            if branch.is_none() || loc >= CITIES || self.cities[loc].storage_level() >= 100 {
                 return Some(false);
             }
             self.cities[loc].set_storage_level(100);
@@ -681,6 +688,26 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// rules-75 §1.5: a failed privilege-14 row falls through to row 15, whose `person_first(a.loc, human)` hit stays
+    /// in the shared iterator; try 1 without camp or castle at a place < 10 leaves `[ebp-0x30]` = none.
+    #[test]
+    fn rules75_s1_5_row14_falls_through() {
+        let mut st = State::blank(7);
+        for (i, c) in [(5, 0), (9, 0), (30, 1)] {
+            st.person_init(i, 0, 0, c);
+            st.persons[i].set_loc(3);
+        }
+        st.persons[5].set_idx(5); // global office 5: privileges 14 and 15
+        st.persons[9].set_idx(4);
+        st.cities[3].set_income_level(5);
+        assert!(has(&st, 5, 14) && has(&st, 5, 15) && st.office_income(9) > 0);
+        let mut ev = vec![];
+        assert_eq!(st.harass(5, 9, None, &mut 0, &mut ev), Some(true));
+        assert_eq!(st.cities[3].income_level(), 0);
+        assert_eq!(st.piter.1, 30);
+        assert_eq!(st.revenge_military(5, 9, &mut ev), None);
+    }
 
     /// rules-09 §4: retaliate only from computer actors against human victims, once.
     #[test]

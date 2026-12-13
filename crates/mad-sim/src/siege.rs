@@ -10,7 +10,8 @@ impl State {
     pub fn siege_tick(&mut self, ri: usize, ch: &mut dyn Choices, ev: &mut Vec<Event>) {
         let r = self.heap.recs[ri].clone();
         let (b, c, a) = (r[1] as usize, r[4] as usize, heap::r16(&r, 5) as u32);
-        for x in self.computers().filter(|&x| self.persons[x].loc() as usize == c).collect::<Vec<_>>() {
+        // a full scan of the shared person iterator: ends the year-end record pass (rules-75 §1.4)
+        for x in self.person_scan(PFilter { loc: Some(c as u8), human: Some(false), ..PFilter::default() }) {
             let v = 1 + self.ri(5);
             self.favour_decrease(b, x, v);
         }
@@ -70,7 +71,7 @@ impl State {
         self.cities[c].set_wealth(w as u8);
         let p = (self.cities[c].population() as u64 * (70 + self.r(20)) as u64 / 100).max(1000);
         self.cities[c].set_population(p as u32);
-        for x in self.computers().filter(|&x| self.persons[x].loc() as usize == c).collect::<Vec<_>>() {
+        for x in self.person_scan(PFilter { loc: Some(c as u8), human: Some(false), ..PFilter::default() }) {
             let v = 20 + self.ri(40);
             self.favour_decrease(b, x, v);
         }

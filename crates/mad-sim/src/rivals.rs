@@ -272,7 +272,7 @@ mod tests {
         st
     }
 
-    /// Off: no computer branch ever holds goods or more than its first carts and 15 m², and no computer owns a
+    /// Off: no computer branch ever holds goods or more than its first carts and 15 m² (less after a disaster), and no computer owns a
     /// production record (the original's world). On: the merchants produce, grow their stores, ship and earn, and
     /// the checker holds.
     #[test]
@@ -280,7 +280,8 @@ mod tests {
         let off = years(false, 12);
         for b in off.rival_branches() {
             let p = &off.props[b];
-            assert!((0..GOODS).all(|g| p.stock(g) == 0) && p.wood() == 15 && p.trans(KARREN) <= 5);
+            // a city disaster burns storage (rules-06 §2), so at most the first 15 m²
+            assert!((0..GOODS).all(|g| p.stock(g) == 0) && p.wood() <= 15 && p.trans(KARREN) <= 5);
         }
         assert!(off.rival_records(8).is_empty() && off.rival_shipments().is_empty());
         let on = years(true, 12);

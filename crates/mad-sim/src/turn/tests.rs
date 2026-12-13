@@ -305,6 +305,44 @@ fn rules05_s5_mistress_lottery_skips_humans() {
     }
 }
 
+/// rules-75 §1.3: a siege tick's full scan ends the record pass after its owner: a later computer's record keeps its
+/// counter.
+#[test]
+fn rules75_s1_3_siege_ends_record_pass() {
+    for siege in [false, true] {
+        let mut st = State::blank(7);
+        st.person_init(5, 0, 0, 0);
+        st.person_init(9, 0, 1, 0);
+        if siege {
+            st.heap.alloc(25, 5, NONE, 5);
+        }
+        let r = st.heap.alloc(7, 9, NONE, 5).unwrap();
+        st.computer_record_pass(&mut Auto, &mut vec![]);
+        assert_eq!(st.heap.recs[r][3], if siege { 5 } else { 4 });
+    }
+}
+
+/// rules-75 §1.3: a trial's last judge lookup leaves a hit; the pass continues with the lookup's filter (place, church
+/// 0, office 4, any controller), so a human seated there has his records aged, and the next computer does not.
+#[test]
+fn rules75_s1_3_trial_lookup_continues_pass() {
+    let mut st = State::blank(7);
+    for (i, c) in [(5, 0), (6, 0), (20, 0), (30, 1), (40, 0)] {
+        st.person_init(i, 0, 0, c);
+    }
+    // the defendant at place 0: seats at 0, 1, 2; the last lookup is place 2
+    for i in [20, 30] {
+        st.persons[i].set_loc(2);
+        st.persons[i].set_idx(4);
+    }
+    let t = st.heap.alloc(18, 5, NONE, 1).unwrap();
+    st.heap.recs[t][4] = 6;
+    let h = st.heap.alloc(7, 30, NONE, 5).unwrap();
+    let c = st.heap.alloc(7, 40, NONE, 5).unwrap();
+    st.computer_record_pass(&mut Auto, &mut vec![]);
+    assert_eq!((st.heap.recs[h][3], st.heap.recs[c][3]), (4, 5));
+}
+
 /// rules-04b §3.6: the year-end record pass visits the computer persons in slot order (a person's records in
 /// heap order), not the heap in heap order (year-end parity run 1619: the mistress ticks run keeper by keeper).
 #[test]
