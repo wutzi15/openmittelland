@@ -20,7 +20,7 @@ Round 8 (rules-66, 2026-11-19) answered the earlier list; built from it: the yea
 ## 2. Known differences from the original
 
 ### Not built
-- **MIDI**: the OGG soundtrack plays instead (decision 2026-11-18); no tower ambience (its `rand()` calls are not drawn either, see the tower wait below).
+- **MIDI**: the OGG soundtrack plays by default (decision 2026-11-18). Extras "Musik: Original (MIDI)" plays `MIDSONGS` through a user-supplied GM SoundFont (rustysynth), once per start with a hard cut (rules-73 §1.4); no SoundFont ships, and without one the OGG plays. The original's LAPC-I (MT-32 timbres) is not emulated (munt would need ROMs). No tower ambience (its `rand()` calls are not drawn either, see the tower wait below).
 - **Scenes on pictures** (closed 2026-11-22 from the specs, no capture): dismissals print their EXE text with its own codes (`$8H$C$g…$Z…$Z…`, `$7H` for two or three dismissers) into the full-screen window on the place picture (rules-15 §3.2/§3.3), the no-election messages 0xC1978/0xC1998 alone on line 8 (§3.4 step 6; ours had shown a candidate list box as well), the jury's "Die Geschworenen stimmen ab..." on line 15 (§6.1 step 3) and the Schuldturm text on line 1 (step 7). Verdicts (rules-18 §9), the acquittal (§6.1 step 6) and the bankruptcy (§6.2) are caption boxes in the original too (frameless text, rules-16b §3), as built.
 
 ### Behaves differently
@@ -48,7 +48,7 @@ Round 8 (rules-66, 2026-11-19) answered the earlier list; built from it: the yea
 | film skip | Escape, Enter, any click (spec names only Escape) | `screens/film.rs` |
 | intro play modes | the hundreds digit of the cue (modes 3 / 1 / 7) is ignored; all cues play once at full volume | `screens/film.rs` |
 | HOCHZEIT film | header speed (`speed_ms`); every other film plays at its caller's delay (rules-56 §10) | `screens/game.rs` `film` |
-| menu music | §7.1 says `SONG4.MID`; MIDI is unsupported, so OGG track `04 - …` plays (MIDI song n = OGG track n is a guess) | `audio.rs` `play_song` |
+| menu music | §7.1 says `SONG4.MID`; the OGG default plays track `02 Händlertanz` (`OGG_OF_SONG`, rules-14 §4.2); the MIDI option plays `SONG4.MID` itself | `audio.rs` `play_song` |
 | pointer | icons `00-04`, hotspot top-left; only the arrow and the wait wheel (0x16D..0x17C) are used so far | `input.rs` |
 | Kontor and room hotspots | §10.8 rects read as window-relative; labels drawn centred on their position; item text from the item origin without window inset; where the Bezahlung and Handel hotspots overlap (143..255 × 350..385) Bezahlung wins | `screens/game.rs`, `game/rooms.rs` |
 | fonts | `$t` = dark font, `$g` = gold font (fits every §9 use) | `text.rs` |
