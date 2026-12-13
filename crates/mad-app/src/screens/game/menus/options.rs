@@ -78,6 +78,7 @@ impl Game {
                     vec![
                         (tr("Vollbild:", "Fullscreen:"), on(p.fullscreen), Fullscreen),
                         (tr("Ganzzahlig skalieren:", "Integer scaling:"), on(p.integer_scale), IntegerScale),
+                        (tr("Bild:", "Picture:"), [tr("Original", "Original"), tr("Glatt", "Smooth"), tr("Schrift", "Text"), "xBRZ".into()][p.look as usize].clone(), Look),
                         (tr("Tempo:", "Speed:"), format!("{}x", p.speed), Speed),
                         (tr("Sprache:", "Language:"), tr("Deutsch", "English"), Lang),
                         (tr("Hinweise:", "Tooltips:"), if p.tooltips && p.tip_line { tr("Zeile", "Line") } else { on(p.tooltips) }, Tooltips),
@@ -124,7 +125,8 @@ impl Game {
                     let value = [&[crate::text::PAD_MARK, slot][..], &t(&value)].concat();
                     f.bullet(&t(&label), tog.clone()).raw(b"$E$R").item(value, tog).raw(b"$N$|");
                 }
-                if page == 0
+                // on the short page: the display page is full since "Bild"
+                if page == 2
                     && let Some(seed) = self.seed
                 {
                     f.raw(b"$C").txt(&format!("{} {seed}", tr("Spielnummer", "Game number"))).raw(b"$N");

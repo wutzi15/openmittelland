@@ -192,6 +192,7 @@ pub(super) enum Opt {
 pub(super) enum Pref {
     Fullscreen,
     IntegerScale,
+    Look,
     Speed,
     Autosave,
     Undo,

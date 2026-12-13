@@ -10,11 +10,44 @@ pub enum Lang {
     En,
 }
 
+/// How the 640x480 picture is scaled to the window ("Bild").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Look {
+    /// Every pixel a block, as before the option.
+    #[default]
+    Original,
+    /// Bilinear: soft.
+    Smooth,
+    /// The glyphs of the game's fonts smoothed with xBRZ, the pictures as in `Original`.
+    Text,
+    /// The whole picture through xBRZ.
+    Xbrz,
+}
+
+impl Look {
+    const NAMES: [(&'static str, Look); 4] = [("original", Look::Original), ("smooth", Look::Smooth), ("text", Look::Text), ("xbrz", Look::Xbrz)];
+
+    pub fn parse(s: &str) -> Self {
+        Self::NAMES.iter().find(|n| n.0 == s).map_or(Look::Original, |n| n.1)
+    }
+
+    pub fn name(self) -> &'static str {
+        Self::NAMES.iter().find(|n| n.1 == self).map_or("original", |n| n.0)
+    }
+
+    /// The next value of the Extras row.
+    pub fn next(self) -> Self {
+        Self::NAMES[(Self::NAMES.iter().position(|n| n.1 == self).unwrap_or(0) + 1) % 4].1
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prefs {
     pub fullscreen: bool,
     /// Scale by whole multiples only (sharp pixels, black borders; on by default, as before the option).
     pub integer_scale: bool,
+    /// Smoothed picture or text on large windows.
+    pub look: Look,
     /// Logic ticks per real tick: 1 = original speed, up to 4.
     pub speed: u8,
     /// Autosave every n years into the rolling history; 0 = off.
@@ -83,6 +116,7 @@ impl Default for Prefs {
         Self {
             fullscreen: false,
             integer_scale: true,
+            look: Look::Original,
             speed: 1,
             autosave_years: 0,
             history: 10,
@@ -128,6 +162,7 @@ impl Prefs {
             match k {
                 "fullscreen" => p.fullscreen = b,
                 "integer_scale" => p.integer_scale = b,
+                "look" => p.look = Look::parse(v),
                 "speed" => p.speed = n.clamp(1, 4),
                 "autosave_years" => p.autosave_years = n,
                 "history" => p.history = n.max(1),
@@ -168,7 +203,7 @@ impl Prefs {
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         let b = |v: bool| if v { 1 } else { 0 };
         let s = format!(
-            "fullscreen={}\ninteger_scale={}\nspeed={}\nautosave_years={}\nhistory={}\nundo={}\ntooltips={}\nshortcuts={}\nwarnings={}\nlang={}\nproduction_help={}\ndebt_mercy={}\nmore_workers={}\nseed_choice={}\nsell_all={}\nledger={}\nprice_table={}\nevent_log={}\norder_copy={}\nconfirmations={}\noffice_info={}\nskip_trial={}\nskip_lot={}\ncontest_names={}\ntip_line={}\nauto_heir={}\nslippage={}\nrival_traders={}\nlate_sinks={}\ncost_guard={}\nloan_summary={}\nreport_header={}\nmidi_music={}\n",
+            "fullscreen={}\ninteger_scale={}\nspeed={}\nautosave_years={}\nhistory={}\nundo={}\ntooltips={}\nshortcuts={}\nwarnings={}\nlang={}\nproduction_help={}\ndebt_mercy={}\nmore_workers={}\nseed_choice={}\nsell_all={}\nledger={}\nprice_table={}\nevent_log={}\norder_copy={}\nconfirmations={}\noffice_info={}\nskip_trial={}\nskip_lot={}\ncontest_names={}\ntip_line={}\nauto_heir={}\nslippage={}\nrival_traders={}\nlate_sinks={}\ncost_guard={}\nloan_summary={}\nreport_header={}\nmidi_music={}\nlook={}\n",
             b(self.fullscreen),
             b(self.integer_scale),
             self.speed,
@@ -202,6 +237,7 @@ impl Prefs {
             b(self.loan_summary),
             b(self.report_header),
             b(self.midi_music),
+            self.look.name(),
         );
         std::fs::create_dir_all(dir)?;
         std::fs::write(dir.join("prefs.txt"), s)
@@ -225,7 +261,7 @@ mod tests {
     #[test]
     fn round_trip() {
         let dir = std::env::temp_dir().join(format!("mad-prefs-{}", std::process::id()));
-        let p = Prefs { speed: 3, autosave_years: 5, lang: Lang::En, shortcuts: true, debt_mercy: true, seed_choice: true, ledger: true, event_log: true, confirmations: true, office_info: true, skip_trial: true, skip_lot: true, contest_names: true, tip_line: true, auto_heir: true, slippage: true, rival_traders: true, late_sinks: true, cost_guard: true, loan_summary: true, report_header: true, midi_music: true, ..Prefs::default() };
+        let p = Prefs { speed: 3, autosave_years: 5, lang: Lang::En, shortcuts: true, debt_mercy: true, seed_choice: true, ledger: true, event_log: true, confirmations: true, office_info: true, skip_trial: true, skip_lot: true, contest_names: true, tip_line: true, auto_heir: true, slippage: true, rival_traders: true, late_sinks: true, cost_guard: true, loan_summary: true, report_header: true, midi_music: true, look: Look::Text, ..Prefs::default() };
         p.save(&dir).unwrap();
         assert_eq!(Prefs::load(&dir), p);
         let h = p.house();

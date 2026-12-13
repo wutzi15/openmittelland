@@ -60,6 +60,7 @@ fn pref_tip(k: Pref) -> (&'static str, &'static str) {
     match k {
         Pref::Fullscreen => ("Vollbild\nAuch mit F11 oder Alt+Enter.", "Fullscreen\nAlso with F11 or Alt+Enter."),
         Pref::IntegerScale => ("Ganzzahlig skalieren\nScharfe Pixel, dafür schwarze Ränder.\nAus: füllt das Fenster im Format 4:3.", "Integer scaling\nSharp pixels, black borders.\nOff: fills the window at 4:3."),
+        Pref::Look => ("Bild\nGlatt: weich gezeichnet. Schrift: nur die\nSchrift geglättet. xBRZ: das ganze Bild.", "Picture\nSmooth: soft. Text: only the lettering is\nsmoothed. xBRZ: the whole picture."),
         Pref::Speed => ("Tempo 1x bis 4x\nSchnellere Texte, Wartezeiten, Filme\nund Schlachten. Die Musik bleibt gleich.", "Speed 1x to 4x\nFaster texts, waits, films and battles.\nThe music stays the same."),
         Pref::Lang => ("Sprache\nNur für die Texte der Extras.\nDas Spiel selbst bleibt deutsch.", "Language\nFor the Extras' own texts only.\nThe game itself stays German."),
         Pref::Tooltips => ("Hinweise\nZeigt nach kurzem Verweilen, was ein Klick\nbewirkt: Ein als Kasten, Zeile am Bildrand.", "Tooltips\nAfter a short rest, what a click does:\nOn as a box, Line at the screen bottom."),

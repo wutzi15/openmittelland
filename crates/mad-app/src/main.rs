@@ -177,6 +177,8 @@ struct App {
     /// ask for (the macOS green button) goes into the pref instead of being undone.
     full_seen: bool,
     full_asked: Option<bool>,
+    /// Extras "Bild": the scaled picture between frames.
+    presenter: gfx::Presenter,
 }
 
 impl ApplicationHandler for App {
@@ -203,7 +205,7 @@ impl ApplicationHandler for App {
         let Some((w, surface)) = &mut self.window else { return };
         let input = &mut self.game.input;
         let size = w.inner_size();
-        let integer = self.game.assets.prefs.borrow().integer_scale;
+        let (integer, look) = (self.game.assets.prefs.borrow().integer_scale, self.game.assets.prefs.borrow().look);
         match event {
             WindowEvent::CloseRequested => {
                 self.game.screen.on_close(&self.game.assets);
@@ -275,7 +277,7 @@ impl ApplicationHandler for App {
                     Ok(b) => b,
                     Err(e) => return eprintln!("surface buffer: {e}"),
                 };
-                self.game.frame.present(&mut buf, size.width as usize, size.height as usize, integer);
+                self.presenter.present(&self.game.frame, &mut buf, size.width as usize, size.height as usize, integer, look);
                 if let Err(e) = buf.present() {
                     eprintln!("present: {e}");
                 }
@@ -370,6 +372,6 @@ fn main() {
     }
 
     let el = EventLoop::new().expect("event loop");
-    let mut app = App { game, window: None, last: Instant::now(), acc: Duration::ZERO, alt: false, inside: true, full_seen: false, full_asked: None };
+    let mut app = App { game, window: None, last: Instant::now(), acc: Duration::ZERO, alt: false, inside: true, full_seen: false, full_asked: None, presenter: gfx::Presenter::default() };
     el.run_app(&mut app).expect("event loop");
 }

@@ -518,6 +518,7 @@ impl Game {
                         match k {
                             Pref::Fullscreen => p.fullscreen ^= true,
                             Pref::IntegerScale => p.integer_scale ^= true,
+                            Pref::Look => p.look = p.look.next(),
                             Pref::Speed => p.speed = p.speed % 4 + 1,
                             Pref::Autosave => p.autosave_years = match p.autosave_years { 0 => 1, 1 => 5, 5 => 10, _ => 0 },
                             Pref::Undo => p.undo ^= true,

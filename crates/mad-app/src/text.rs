@@ -383,7 +383,9 @@ pub const HOT: [u8; 3] = [198, 41, 41];
 
 /// The name-entry caret (rules-42 §3): glyph 0x24 (a solid ◄) after the text, solid colour 1 = palette 0x25.
 pub fn draw_caret(frame: &mut Frame, font: &Font, x: i32, y: i32) {
+    frame.glyph = true;
     frame.blit_rgb_solid(&font.glyphs[0x24], x, y, HOT);
+    frame.glyph = false;
 }
 
 /// First byte of an item text that reserves a width: `[PAD_MARK, w, text...]`.
@@ -395,12 +397,14 @@ const PAD: u8 = 0x0B;
 /// colours at the eight neighbours in raster order, then the glyph (pixel-exact against the
 /// original's Löhne headings, headless DOSBox-X capture).
 pub fn blit_glyph(frame: &mut Frame, font: &Font, g: u8, x: i32, y: i32) {
+    frame.glyph = true; // ours: remembered for Extras "Bild: Schrift"
     if g < 0x80 && g != SPACE {
         for (dx, dy) in OUTLINE {
             frame.blit(&font.glyphs[g as usize | 0x80], x + dx, y + dy);
         }
     }
     frame.blit(&font.glyphs[g as usize], x, y);
+    frame.glyph = false;
 }
 
 const OUTLINE: [(i32, i32); 8] = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
@@ -413,6 +417,7 @@ pub fn draw(frame: &mut Frame, font: &Font, laid: &Laid, x: i32, y: i32) {
         eprintln!("G-END");
     }
     for (i, &(gx, gy, g)) in laid.glyphs.iter().enumerate() {
+        frame.glyph = true;
         if laid.hot.contains(&i) && g < 0x80 && g != SPACE {
             // gold text: outline as usual, the glyph in solid colour 9 = palette 0x01 (rules-42 §3)
             for (dx, dy) in OUTLINE {
@@ -425,6 +430,7 @@ pub fn draw(frame: &mut Frame, font: &Font, laid: &Laid, x: i32, y: i32) {
             blit_glyph(frame, font, g, x + gx, y + gy);
         }
     }
+    frame.glyph = false;
 }
 
 #[cfg(test)]

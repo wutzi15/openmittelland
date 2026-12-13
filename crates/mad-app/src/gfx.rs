@@ -1,5 +1,6 @@
 //! 640x480 framebuffer (palette indices, or RGB555 in hicolor mode), sprite blitting, and window scaling math.
 
+use crate::prefs::Look;
 use mad_assets::{palette::Palette, sprite::Image};
 
 pub const W: usize = 640;
@@ -10,6 +11,10 @@ pub struct Frame {
     pub pixels: Vec<u16>,
     pub palette: Palette,
     pub hicolor: bool,
+    /// Ours (Extras "Bild: Schrift"): which pixels a glyph drew last, so the presenter can smooth the text alone.
+    pub text: Vec<bool>,
+    /// Blits mark their pixels in `text` while this is set (`text::draw`).
+    pub glyph: bool,
 }
 
 /// RGB555 of an 8-bit palette entry.
@@ -25,7 +30,7 @@ pub fn rgb555_to_u32(v: u16) -> u32 {
 
 impl Frame {
     pub fn new(palette: Palette) -> Self {
-        Self { pixels: vec![0; W * H], palette, hicolor: false }
+        Self { pixels: vec![0; W * H], palette, hicolor: false, text: vec![false; W * H], glyph: false }
     }
 
     /// Starts a screen drawn in the mode of `assets`: clears, takes its palette and colour depth.
@@ -33,6 +38,7 @@ impl Frame {
         self.palette = assets.palette;
         self.hicolor = assets.hicolor;
         self.pixels.fill(0);
+        self.text.fill(false);
     }
 
     /// Solid rectangle `[x, y, w, h]` in the palette entry nearest `rgb` (or exact in hicolor).
@@ -46,6 +52,7 @@ impl Frame {
         for py in y.max(0)..(y + h).min(H as i32) {
             for px in x.max(0)..(x + w).min(W as i32) {
                 self.pixels[py as usize * W + px as usize] = v;
+                self.text[py as usize * W + px as usize] = false;
             }
         }
     }
@@ -105,6 +112,7 @@ impl Frame {
                 let i = ry * img.width + rx;
                 if (x0..x1).contains(&dx) && img.opaque[i] {
                     self.pixels[dy as usize * W + dx as usize] = img.pixels[i];
+                    self.text[dy as usize * W + dx as usize] = self.glyph;
                 }
             }
         }
@@ -211,7 +219,172 @@ pub fn to_frame_clamped(r: Rect, px: f64, py: f64) -> (i32, i32) {
     ((x * W as f64 / r.w as f64) as i32, (y * H as f64 / r.h as f64) as i32)
 }
 
+/// Ours (Extras "Bild"): brings the picture to the window smoothed. It keeps the last frame and its scaled picture
+/// and redoes only the box that changed (the pointer, a line of text), so a still screen costs one copy.
+#[derive(Default)]
+pub struct Presenter {
+    /// Picture size and look the buffers below were made for.
+    key: (usize, usize, Look),
+    /// xBRZ factor (1: none).
+    k: usize,
+    /// Last frame as 0x00RRGGBB, with [`TEXT`] set on glyph pixels for `Look::Text`.
+    src: Vec<u32>,
+    /// `src` at `k` times its size.
+    big: Vec<u32>,
+    /// `big` resampled to the picture size: what goes to the window.
+    pic: Vec<u32>,
+}
+
+const TEXT: u32 = 1 << 24;
+/// How far (in frame pixels) a changed pixel reaches in the xBRZ output (`presenter_updates_the_changed_box_only`).
+const REACH: usize = 3;
+
+/// Runs `f(first row, rows)` over `buf` (rows of `stride`) in bands, on several threads when there is enough to do.
+fn bands(buf: &mut [u32], stride: usize, f: impl Fn(usize, &mut [u32]) + Sync) {
+    let rows = buf.len() / stride;
+    let n = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8).min(rows * stride / 65536).max(1);
+    if n == 1 {
+        return f(0, buf);
+    }
+    let per = rows.div_ceil(n);
+    std::thread::scope(|s| {
+        for (i, c) in buf.chunks_mut(per * stride).enumerate() {
+            let f = &f;
+            s.spawn(move || f(i * per, c));
+        }
+    });
+}
+
+/// `a` and `b` mixed, `w` of 256 parts `b`.
+fn mix(a: u32, b: u32, w: u32) -> u32 {
+    let rb = (((a & 0xFF00FF) * (256 - w) + (b & 0xFF00FF) * w) >> 8) & 0xFF00FF;
+    rb | ((((a & 0xFF00) * (256 - w) + (b & 0xFF00) * w) >> 8) & 0xFF00)
+}
+
+/// Bilinear taps of destination pixel `i` of `n` in a source of `m`: the two source pixels and the weight of the second.
+fn taps(i: usize, n: usize, m: usize) -> (usize, usize, u32) {
+    let pos = ((2 * i + 1) * m * 128 / n).saturating_sub(128);
+    let a = (pos >> 8).min(m - 1);
+    (a, (a + 1).min(m - 1), (pos & 255) as u32)
+}
+
+impl Presenter {
+    /// As [`Frame::present`], in the chosen look. `Original` is that function itself.
+    pub fn present(&mut self, frame: &Frame, out: &mut [u32], dw: usize, dh: usize, integer: bool, look: Look) {
+        let r = fit(dw, dh, integer);
+        // nothing to sharpen at 1x and below
+        if look == Look::Original || dw == 0 || dh == 0 || (look != Look::Smooth && r.w <= W) {
+            return frame.present(out, dw, dh, integer);
+        }
+        self.update(frame, r.w, r.h, look);
+        if (r.w, r.h) != (dw, dh) {
+            out.fill(0);
+        }
+        for (y, row) in self.pic.chunks(r.w).enumerate() {
+            out[(r.y + y) * dw + r.x..][..r.w].copy_from_slice(row);
+        }
+    }
+
+    fn update(&mut self, frame: &Frame, pw: usize, ph: usize, look: Look) {
+        if self.key != (pw, ph, look) || self.src.is_empty() {
+            self.key = (pw, ph, look);
+            self.k = if look == Look::Smooth { 1 } else { pw.div_ceil(W).clamp(2, 6) };
+            self.src = vec![!0; W * H];
+            self.big = vec![0; W * H * self.k * self.k];
+            self.pic = vec![0; pw * ph];
+        }
+        let flag = |i: usize| if look == Look::Text && frame.text[i] { TEXT } else { 0 };
+        let cur: Vec<u32> = if frame.hicolor {
+            frame.pixels.iter().enumerate().map(|(i, &v)| rgb555_to_u32(v & 0x7FFF) | flag(i)).collect()
+        } else {
+            let rgb = |v: u16| u32::from_be_bytes([0, frame.palette[v as usize & 255][0], frame.palette[v as usize & 255][1], frame.palette[v as usize & 255][2]]);
+            frame.pixels.iter().enumerate().map(|(i, &v)| rgb(v) | flag(i)).collect()
+        };
+        // the box that changed, grown by the scaler's reach
+        let old = &self.src;
+        let differs = |y: usize| cur[y * W..][..W] != old[y * W..][..W];
+        let Some(y0) = (0..H).find(|&y| differs(y)) else { return };
+        let y1 = (0..H).rfind(|&y| differs(y)).unwrap_or(y0) + 1;
+        let (mut x0, mut x1) = (W, 0);
+        for (a, b) in cur[y0 * W..y1 * W].chunks(W).zip(old[y0 * W..y1 * W].chunks(W)) {
+            if let Some(l) = (0..W).find(|&x| a[x] != b[x]) {
+                (x0, x1) = (x0.min(l), x1.max((0..W).rfind(|&x| a[x] != b[x]).unwrap_or(l) + 1));
+            }
+        }
+        self.src = cur;
+        let k = self.k;
+        let grow = if k > 1 { REACH } else { 0 };
+        let (x0, y0, x1, y1) = (x0.saturating_sub(grow), y0.saturating_sub(grow), (x1 + grow).min(W), (y1 + grow).min(H));
+        let (src, bw, bh) = (&self.src, W * k, H * k);
+        if k > 1 {
+            // xBRZ of the box, read with a margin of the same reach; with `Look::Text` only on and next to glyph pixels
+            let (ix0, ix1) = (x0.saturating_sub(REACH), (x1 + REACH).min(W));
+            bands(&mut self.big[y0 * k * bw..y1 * k * bw], k * bw, |first, rows| {
+                let (a, b) = (y0 + first, y0 + first + rows.len() / (k * bw));
+                let (iy0, iy1) = (a.saturating_sub(REACH), (b + REACH).min(H));
+                let near = |x: usize, y: usize| (y.saturating_sub(1)..(y + 2).min(H)).any(|v| (x.saturating_sub(1)..(x + 2).min(W)).any(|u| src[v * W + u] & TEXT != 0));
+                let (iw, ih) = (ix1 - ix0, iy1 - iy0);
+                let scaled = if look == Look::Text && !(iy0..iy1).any(|y| src[y * W + ix0..y * W + ix1].iter().any(|&v| v & TEXT != 0)) {
+                    vec![]
+                } else {
+                    let rgba: Vec<u8> = (iy0..iy1).flat_map(|y| &src[y * W + ix0..y * W + ix1]).flat_map(|&v| (v << 8 | 255).to_be_bytes()).collect();
+                    xbrz::scale_rgba(&rgba, iw, ih, k)
+                };
+                for (j, row) in rows.chunks_mut(bw).enumerate() {
+                    let y = a + j / k;
+                    for x in x0..x1 {
+                        let o = &mut row[x * k..][..k];
+                        if scaled.is_empty() || look == Look::Text && !near(x, y) {
+                            o.fill(src[y * W + x] & 0xFFFFFF);
+                        } else {
+                            let at = (((y - iy0) * k + j % k) * iw + x - ix0) * k * 4;
+                            for (o, p) in o.iter_mut().zip(scaled[at..at + k * 4].chunks(4)) {
+                                *o = u32::from_be_bytes([0, p[0], p[1], p[2]]);
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        // the box in the picture: a copy where the factor fits the window, else bilinear
+        let big = if k > 1 { &self.big } else { src };
+        let exact = (pw, ph) == (bw, bh);
+        let (px0, px1) = if exact { (x0 * k, x1 * k) } else { ((x0 * k * pw / bw).saturating_sub(2), ((x1 * k * pw).div_ceil(bw) + 2).min(pw)) };
+        let (py0, py1) = if exact { (y0 * k, y1 * k) } else { ((y0 * k * ph / bh).saturating_sub(2), ((y1 * k * ph).div_ceil(bh) + 2).min(ph)) };
+        let tx: Vec<_> = (px0..px1).map(|x| taps(x, pw, bw)).collect();
+        bands(&mut self.pic[py0 * pw..py1 * pw], pw, |first, rows| {
+            for (j, row) in rows.chunks_mut(pw).enumerate() {
+                let y = py0 + first + j;
+                if exact {
+                    row[px0..px1].copy_from_slice(&big[y * bw + px0..y * bw + px1]);
+                    continue;
+                }
+                let (a, b, wy) = taps(y, ph, bh);
+                let (ra, rb) = (&big[a * bw..][..bw], &big[b * bw..][..bw]);
+                for (o, &(l, r, wx)) in row[px0..px1].iter_mut().zip(&tx) {
+                    *o = mix(mix(ra[l], ra[r], wx), mix(rb[l], rb[r], wx), wy) & 0xFFFFFF;
+                }
+            }
+        });
+    }
+}
+
+/// Writes the frame as PNG or PPM. Test hook: with `MAD_SHOT_PRESENT="3840x2160 xbrz"` (window size, then
+/// `original`, `smooth`, `text` or `xbrz`, then `fit` for Extras "Ganzzahlig skalieren" off) every screenshot is
+/// the window's picture instead, as [`Presenter::present`] makes it.
 pub fn write_screenshot(path: &str, frame: &Frame) -> std::io::Result<()> {
+    if let Ok(spec) = std::env::var("MAD_SHOT_PRESENT") {
+        let mut it = spec.split_whitespace();
+        let (dw, dh) = it.next().and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).ok_or_else(|| std::io::Error::other("MAD_SHOT_PRESENT: WxH look [fit]"))?;
+        let look = Look::parse(it.next().unwrap_or("original"));
+        let mut out = vec![0u32; dw * dh];
+        Presenter::default().present(frame, &mut out, dw, dh, it.next() != Some("fit"), look);
+        let rgb: Vec<u8> = out.iter().flat_map(|v| v.to_be_bytes()[1..].to_vec()).collect();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), dw as u32, dh as u32);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_compression(png::Compression::Fast);
+        return enc.write_header().and_then(|mut w| w.write_image_data(&rgb)).map_err(std::io::Error::other);
+    }
     let rgb = frame.to_rgb();
     if path.to_ascii_lowercase().ends_with(".png") {
         let mut enc = png::Encoder::new(std::fs::File::create(path)?, W as u32, H as u32);
@@ -282,5 +455,67 @@ mod tests {
         let mut out = vec![0u32; 640 * 480];
         f.present(&mut out, 640, 480, false);
         assert_eq!(out[3], 0x00FF0800);
+    }
+
+    /// A frame of noise with a few solid shapes, some of them marked as text.
+    fn noisy(seed: u32) -> Frame {
+        let mut f = Frame::new([[0; 3]; 256]);
+        f.hicolor = true;
+        let mut s = seed;
+        for (i, p) in f.pixels.iter_mut().enumerate() {
+            s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+            let (x, y) = (i % W, i / W);
+            let shape = (x / 7 + y / 5) % 9 == 0 || (x + y) % 61 < 3;
+            *p = if shape { 0x7C00 } else { (s >> 17) as u16 & 0x0C63 };
+            f.text[i] = shape && y % 40 < 20;
+        }
+        f
+    }
+
+    #[test]
+    fn presenter_original_is_present() {
+        let f = noisy(1);
+        for (dw, dh, integer) in [(1920, 1080, true), (1300, 1000, false), (640, 480, true)] {
+            let (mut a, mut b) = (vec![1u32; dw * dh], vec![2u32; dw * dh]);
+            f.present(&mut a, dw, dh, integer);
+            Presenter::default().present(&f, &mut b, dw, dh, integer, Look::Original);
+            assert!(a == b);
+            // the sharpening looks have nothing to do at 1x
+            if dw == 640 {
+                Presenter::default().present(&f, &mut b, dw, dh, integer, Look::Xbrz);
+                assert!(a == b);
+                Presenter::default().present(&f, &mut b, dw, dh, integer, Look::Smooth);
+                assert!(a == b);
+            }
+        }
+    }
+
+    /// After a small change the kept picture, with only the changed box redone, equals a picture made from scratch.
+    #[test]
+    fn presenter_updates_the_changed_box_only() {
+        for look in [Look::Xbrz, Look::Text, Look::Smooth] {
+            for (dw, dh, integer) in [(1280, 960, true), (1920, 1080, true), (1500, 1000, false), (3840, 2160, true)] {
+                let mut f = noisy(7);
+                let mut p = Presenter::default();
+                let (mut a, mut b) = (vec![0u32; dw * dh], vec![0u32; dw * dh]);
+                p.present(&f, &mut a, dw, dh, integer, look);
+                // a "pointer" in the middle and a pixel in the corner
+                for (x, y) in [(300, 200), (301, 200), (300, 201), (305, 207), (639, 479)] {
+                    f.pixels[y * W + x] = 0x03E0;
+                    f.text[y * W + x] ^= true;
+                }
+                p.present(&f, &mut a, dw, dh, integer, look);
+                Presenter::default().present(&f, &mut b, dw, dh, integer, look);
+                assert!(a == b, "{look:?} {dw}x{dh}");
+                // the text look leaves pixels away from glyphs as blocks
+                if look == Look::Text && (dw, dh) == (1280, 960) {
+                    let mut o = vec![0u32; dw * dh];
+                    f.present(&mut o, dw, dh, integer);
+                    let far = |x: usize, y: usize| (y.saturating_sub(1)..(y + 2).min(H)).all(|v| (x.saturating_sub(1)..(x + 2).min(W)).all(|u| !f.text[v * W + u]));
+                    assert!((0..dw * dh).all(|i| !far(i % dw / 2, i / dw / 2) || a[i] == o[i]));
+                    assert!(a != o);
+                }
+            }
+        }
     }
 }
