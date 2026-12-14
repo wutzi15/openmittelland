@@ -160,4 +160,4 @@ Issues and pull requests are welcome, in English or German.
 
 ## License
 
-GPL-3.0-or-later, see `LICENSE`. The game data you supply stays under its own copyright.
+GPL-3.0-or-later, see `LICENSE`. The game data you supply stays under its own copyright. The picture scaler MMPX (Morgan McGuire and Mara Gagiu) is MIT-licensed. The program also contains Rust crates under MIT, Apache-2.0, BSD, ISC, Unicode and MPL-2.0 (Symphonia) licences; every release archive has `THIRD-PARTY-LICENSES.txt` with their licence texts and the address of the source code of that release (made by `tools/release/licenses.sh` with cargo-about; `cargo deny check licenses` keeps the list of allowed licences in `deny.toml`).

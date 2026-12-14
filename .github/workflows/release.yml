@@ -28,10 +28,14 @@ jobs:
       - name: Linux audio headers
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
       - name: Package
         shell: bash
         run: |
           V=${GITHUB_REF_NAME#v}; N=OpenMittelland-$V; mkdir -p $N dist
+          tools/release/licenses.sh $V $N/THIRD-PARTY-LICENSES.txt
           case $RUNNER_OS in
             macOS)
               for t in aarch64-apple-darwin x86_64-apple-darwin; do cargo build --release -p mad-app --target $t; done
