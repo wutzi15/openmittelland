@@ -18,16 +18,18 @@ pub enum Look {
     Original,
     /// Bilinear: soft.
     Smooth,
-    /// The glyphs of the game's fonts smoothed with xBRZ, the pictures as in `Original`.
+    /// The glyphs of the game's fonts smoothed with MMPX, the pictures as in `Original`.
     Text,
-    /// The whole picture through xBRZ.
-    Xbrz,
+    /// The whole picture through MMPX.
+    Mmpx,
 }
 
 impl Look {
-    const NAMES: [(&'static str, Look); 4] = [("original", Look::Original), ("smooth", Look::Smooth), ("text", Look::Text), ("xbrz", Look::Xbrz)];
+    const NAMES: [(&'static str, Look); 4] = [("original", Look::Original), ("smooth", Look::Smooth), ("text", Look::Text), ("mmpx", Look::Mmpx)];
 
+    /// The pref value; `xbrz` (the scaler before MMPX) reads as `Mmpx`.
     pub fn parse(s: &str) -> Self {
+        let s = if s == "xbrz" { "mmpx" } else { s };
         Self::NAMES.iter().find(|n| n.0 == s).map_or(Look::Original, |n| n.1)
     }
 
@@ -274,5 +276,13 @@ mod tests {
         assert!(Prefs::default().house() == mad_sim::state::House::default());
         std::fs::remove_dir_all(&dir).ok();
         assert_eq!(Prefs::load(&dir), Prefs::default());
+    }
+
+    #[test]
+    fn look_names() {
+        assert_eq!(Look::parse("mmpx"), Look::Mmpx);
+        assert_eq!(Look::parse("xbrz"), Look::Mmpx);
+        assert_eq!(Look::Mmpx.name(), "mmpx");
+        assert_eq!(Look::Mmpx.next(), Look::Original);
     }
 }

@@ -13,7 +13,7 @@ cargo run -p mad-app -- --start players --type 'Anna@0' --click 293,423@1 --fram
 Saves: `--save-dir DIR` / `MAD_SAVE_DIR` (default `~/.local/share/mittelland-ad`; never the install). Music: `--music DIR` / `MAD_MUSIC`. The default is `$MAD_DATA/../../../soundtrack`. Config: `--config FILE`; the default is `$MAD_DATA/CONFI2/CONFIG.DAT`, then `CONFIG/CONFIG.DAT`.
 
 ## Layout (`crates/mad-app/src`)
-- `gfx.rs`: 640×480 indexed `Frame` + palette, clipped/flipped blit, `fit`/`to_frame` window scaling (integer scale, centred; 4:3 fit below 1×), PNG/PPM screenshot. `Presenter` (Extras "Bild"): bilinear, xBRZ on the whole frame or on the glyph pixels (`Frame::text`), redone only in the box that changed.
+- `gfx.rs`: 640×480 indexed `Frame` + palette, clipped/flipped blit, `fit`/`to_frame` window scaling (integer scale, centred; 4:3 fit below 1×), PNG/PPM screenshot. `Presenter` (Extras "Bild"): bilinear, MMPX on the whole frame or on the glyph pixels (`Frame::text`), redone only in the box that changed.
 - `input.rs`: `Event` (left/right click, keys), `Cursor` shapes `00-04`, Unicode→CP437.
 - `text.rs`: §8.3 markup layout (all position/alignment codes, `%m %a %d %s %c %%`, skips `%1N1`-style refs), font fix-ups, word wrap + justification, choice hit-boxes.
 - `assets.rs`: palette and strings from the EXE, ICONS2/2B icons (cached), font.

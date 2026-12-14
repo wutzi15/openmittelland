@@ -22,7 +22,7 @@ fn real_present_bench() {
     let map = frame(&g, (60, 440));
     for (dw, dh, integer) in [(1920, 1080, true), (2560, 1440, true), (3840, 2160, true), (3840, 2160, false)] {
         let mut out = vec![0u32; dw * dh];
-        for look in [Look::Original, Look::Smooth, Look::Text, Look::Xbrz] {
+        for look in [Look::Original, Look::Smooth, Look::Text, Look::Mmpx] {
             let mut p = Presenter::default();
             let mut ms = |frames: &[&Frame]| {
                 p.present(frames[0], &mut out, dw, dh, integer, look);

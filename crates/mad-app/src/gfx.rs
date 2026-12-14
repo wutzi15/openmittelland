@@ -225,7 +225,7 @@ pub fn to_frame_clamped(r: Rect, px: f64, py: f64) -> (i32, i32) {
 pub struct Presenter {
     /// Picture size and look the buffers below were made for.
     key: (usize, usize, Look),
-    /// xBRZ factor (1: none).
+    /// MMPX factor (1: none; else 2 or 4).
     k: usize,
     /// Last frame as 0x00RRGGBB, with [`TEXT`] set on glyph pixels for `Look::Text`.
     src: Vec<u32>,
@@ -236,8 +236,124 @@ pub struct Presenter {
 }
 
 const TEXT: u32 = 1 << 24;
-/// How far (in frame pixels) a changed pixel reaches in the xBRZ output (`presenter_updates_the_changed_box_only`).
-const REACH: usize = 3;
+/// How far (in frame pixels) a changed pixel reaches in the MMPX output: 3 for one 2x step, 5 for two
+/// (`presenter_updates_the_changed_box_only`).
+const REACH: usize = 5;
+
+/// One MMPX 2x step: `src` (`sw` x `sh`, 0x00RRGGBB) to `2sw` x `2sh`, the edge pixels repeated outside.
+///
+/// MMPX ("MMPX Style-Preserving Pixel-Art Magnification", JCGT 2021), ported from the reference implementation.
+/// Copyright 2020 Morgan McGuire & Mara Gagiu. Permission is hereby granted, free of charge, to any person obtaining
+/// a copy of this software and associated documentation files (the "Software"), to deal in the Software without
+/// restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute,
+/// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so,
+/// subject to the following conditions: The above copyright notice and this permission notice shall be included in
+/// all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+/// KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+/// PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+/// CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+/// IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+fn mmpx2(src: &[u32], sw: usize, sh: usize) -> Vec<u32> {
+    let at = |x: isize, y: isize| src[y.clamp(0, sh as isize - 1) as usize * sw + x.clamp(0, sw as isize - 1) as usize];
+    let luma = |c: u32| (c >> 16 & 255) + (c >> 8 & 255) + (c & 255);
+    let any = |v: u32, o: &[u32]| o.contains(&v);
+    let all = |v: u32, o: &[u32]| o.iter().all(|&o| o == v);
+    let mut out = vec![0; 4 * sw * sh];
+    for (y, x) in (0..sh as isize).flat_map(|y| (0..sw as isize).map(move |x| (y, x))) {
+        let (a, b, c) = (at(x - 1, y - 1), at(x, y - 1), at(x + 1, y - 1));
+        let (d, e, f) = (at(x - 1, y), at(x, y), at(x + 1, y));
+        let (g, h, i) = (at(x - 1, y + 1), at(x, y + 1), at(x + 1, y + 1));
+        let (mut j, mut k, mut l, mut m) = (e, e, e, e);
+        if !all(e, &[a, b, c, d, f, g, h, i]) {
+            let (p, q, r, s) = (at(x, y - 2), at(x - 2, y), at(x + 2, y), at(x, y + 2));
+            let (bl, dl, el, fl, hl) = (luma(b), luma(d), luma(e), luma(f), luma(h));
+            // 1:1 slope rules
+            if d == b && d != h && d != f && (el >= dl || e == a) && any(e, &[a, c, g]) && (el < dl || a != d || e != p || e != q) {
+                j = d;
+            }
+            if b == f && b != d && b != h && (el >= bl || e == c) && any(e, &[a, c, i]) && (el < bl || c != b || e != p || e != r) {
+                k = b;
+            }
+            if h == d && h != f && h != b && (el >= hl || e == g) && any(e, &[a, g, i]) && (el < hl || g != h || e != s || e != q) {
+                l = h;
+            }
+            if f == h && f != b && f != d && (el >= fl || e == i) && any(e, &[c, g, i]) && (el < fl || i != h || e != r || e != s) {
+                m = f;
+            }
+            // intersection rules
+            if e != f && all(e, &[c, i, d, q]) && all(f, &[b, h]) && f != at(x + 3, y) {
+                (k, m) = (f, f);
+            }
+            if e != d && all(e, &[a, g, f, r]) && all(d, &[b, h]) && d != at(x - 3, y) {
+                (j, l) = (d, d);
+            }
+            if e != h && all(e, &[g, i, b, p]) && all(h, &[d, f]) && h != at(x, y + 3) {
+                (l, m) = (h, h);
+            }
+            if e != b && all(e, &[a, c, h, s]) && all(b, &[d, f]) && b != at(x, y - 3) {
+                (j, k) = (b, b);
+            }
+            if bl < el && all(e, &[g, h, i, s]) && !any(e, &[a, d, c, f]) {
+                (j, k) = (b, b);
+            }
+            if hl < el && all(e, &[a, b, c, p]) && !any(e, &[d, g, i, f]) {
+                (l, m) = (h, h);
+            }
+            if fl < el && all(e, &[a, d, g, q]) && !any(e, &[b, c, i, h]) {
+                (k, m) = (f, f);
+            }
+            if dl < el && all(e, &[c, f, i, r]) && !any(e, &[b, a, g, h]) {
+                (j, l) = (d, d);
+            }
+            // 2:1 slope rules
+            if h != b {
+                if !any(h, &[a, e, c]) {
+                    if all(h, &[g, f, r]) && !any(h, &[d, at(x + 2, y - 1)]) {
+                        l = m;
+                    }
+                    if all(h, &[i, d, q]) && !any(h, &[f, at(x - 2, y - 1)]) {
+                        m = l;
+                    }
+                }
+                if !any(b, &[i, g, e]) {
+                    if all(b, &[a, f, r]) && !any(b, &[d, at(x + 2, y + 1)]) {
+                        j = k;
+                    }
+                    if all(b, &[c, d, q]) && !any(b, &[f, at(x - 2, y + 1)]) {
+                        k = j;
+                    }
+                }
+            }
+            if f != d {
+                if !any(d, &[i, e, c]) {
+                    if all(d, &[a, h, s]) && !any(d, &[b, at(x + 1, y + 2)]) {
+                        j = l;
+                    }
+                    if all(d, &[g, b, p]) && !any(d, &[h, at(x + 1, y - 2)]) {
+                        l = j;
+                    }
+                }
+                if !any(f, &[e, a, g]) {
+                    if all(f, &[c, h, s]) && !any(f, &[b, at(x - 1, y + 2)]) {
+                        k = m;
+                    }
+                    if all(f, &[i, b, p]) && !any(f, &[h, at(x - 1, y - 2)]) {
+                        m = k;
+                    }
+                }
+            }
+        }
+        let o = 2 * y as usize * 2 * sw + 2 * x as usize;
+        out[o..o + 2].copy_from_slice(&[j, k]);
+        out[o + 2 * sw..o + 2 * sw + 2].copy_from_slice(&[l, m]);
+    }
+    out
+}
+
+/// `src` (`w` x `h`) at `k` (a power of two) times its size by repeated MMPX 2x steps.
+fn mmpx(src: Vec<u32>, w: usize, h: usize, k: usize) -> Vec<u32> {
+    (0..k.trailing_zeros()).fold(src, |s, n| mmpx2(&s, w << n, h << n))
+}
 
 /// Runs `f(first row, rows)` over `buf` (rows of `stride`) in bands, on several threads when there is enough to do.
 fn bands(buf: &mut [u32], stride: usize, f: impl Fn(usize, &mut [u32]) + Sync) {
@@ -288,7 +404,9 @@ impl Presenter {
     fn update(&mut self, frame: &Frame, pw: usize, ph: usize, look: Look) {
         if self.key != (pw, ph, look) || self.src.is_empty() {
             self.key = (pw, ph, look);
-            self.k = if look == Look::Smooth { 1 } else { pw.div_ceil(W).clamp(2, 6) };
+            // MMPX goes in 2x steps: 2x up to 1280 wide, 4x above, resampled to the picture below
+            // ponytail: 4x cap, an 8x step would add 78 MB and a third pass for 5x and 6x windows
+            self.k = if look == Look::Smooth { 1 } else if pw > 2 * W { 4 } else { 2 };
             self.src = vec![!0; W * H];
             self.big = vec![0; W * H * self.k * self.k];
             self.pic = vec![0; pw * ph];
@@ -317,7 +435,7 @@ impl Presenter {
         let (x0, y0, x1, y1) = (x0.saturating_sub(grow), y0.saturating_sub(grow), (x1 + grow).min(W), (y1 + grow).min(H));
         let (src, bw, bh) = (&self.src, W * k, H * k);
         if k > 1 {
-            // xBRZ of the box, read with a margin of the same reach; with `Look::Text` only on and next to glyph pixels
+            // MMPX of the box, read with a margin of the same reach; with `Look::Text` only on and next to glyph pixels
             let (ix0, ix1) = (x0.saturating_sub(REACH), (x1 + REACH).min(W));
             bands(&mut self.big[y0 * k * bw..y1 * k * bw], k * bw, |first, rows| {
                 let (a, b) = (y0 + first, y0 + first + rows.len() / (k * bw));
@@ -327,8 +445,7 @@ impl Presenter {
                 let scaled = if look == Look::Text && !(iy0..iy1).any(|y| src[y * W + ix0..y * W + ix1].iter().any(|&v| v & TEXT != 0)) {
                     vec![]
                 } else {
-                    let rgba: Vec<u8> = (iy0..iy1).flat_map(|y| &src[y * W + ix0..y * W + ix1]).flat_map(|&v| (v << 8 | 255).to_be_bytes()).collect();
-                    xbrz::scale_rgba(&rgba, iw, ih, k)
+                    mmpx((iy0..iy1).flat_map(|y| &src[y * W + ix0..y * W + ix1]).map(|&v| v & 0xFFFFFF).collect(), iw, ih, k)
                 };
                 for (j, row) in rows.chunks_mut(bw).enumerate() {
                     let y = a + j / k;
@@ -337,10 +454,8 @@ impl Presenter {
                         if scaled.is_empty() || look == Look::Text && !near(x, y) {
                             o.fill(src[y * W + x] & 0xFFFFFF);
                         } else {
-                            let at = (((y - iy0) * k + j % k) * iw + x - ix0) * k * 4;
-                            for (o, p) in o.iter_mut().zip(scaled[at..at + k * 4].chunks(4)) {
-                                *o = u32::from_be_bytes([0, p[0], p[1], p[2]]);
-                            }
+                            let at = (((y - iy0) * k + j % k) * iw + x - ix0) * k;
+                            o.copy_from_slice(&scaled[at..at + k]);
                         }
                     }
                 }
@@ -369,8 +484,8 @@ impl Presenter {
     }
 }
 
-/// Writes the frame as PNG or PPM. Test hook: with `MAD_SHOT_PRESENT="3840x2160 xbrz"` (window size, then
-/// `original`, `smooth`, `text` or `xbrz`, then `fit` for Extras "Ganzzahlig skalieren" off) every screenshot is
+/// Writes the frame as PNG or PPM. Test hook: with `MAD_SHOT_PRESENT="3840x2160 mmpx"` (window size, then
+/// `original`, `smooth`, `text` or `mmpx`, then `fit` for Extras "Ganzzahlig skalieren" off) every screenshot is
 /// the window's picture instead, as [`Presenter::present`] makes it.
 pub fn write_screenshot(path: &str, frame: &Frame) -> std::io::Result<()> {
     if let Ok(spec) = std::env::var("MAD_SHOT_PRESENT") {
@@ -482,7 +597,7 @@ mod tests {
             assert!(a == b);
             // the sharpening looks have nothing to do at 1x
             if dw == 640 {
-                Presenter::default().present(&f, &mut b, dw, dh, integer, Look::Xbrz);
+                Presenter::default().present(&f, &mut b, dw, dh, integer, Look::Mmpx);
                 assert!(a == b);
                 Presenter::default().present(&f, &mut b, dw, dh, integer, Look::Smooth);
                 assert!(a == b);
@@ -490,10 +605,41 @@ mod tests {
         }
     }
 
+    /// MMPX at 2x and 4x: a changed pixel moves the output no further than `REACH`, and a crop read with a margin of
+    /// `REACH` scales its inside as the whole image does. Two colours, so the long rules fire often.
+    #[test]
+    fn mmpx_reach() {
+        let n = 24;
+        let mut seed = 5u32;
+        for _ in 0..400 {
+            let mut img: Vec<u32> = (0..n * n)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    [0x000000, 0xFFFFFF, 0x808080][(seed >> 29) as usize % 3]
+                })
+                .collect();
+            for k in [2, 4] {
+                let a = mmpx(img.clone(), n, n, k);
+                let c = n / 2;
+                img[c * n + c] ^= 0xFFFFFF;
+                let b = mmpx(img.clone(), n, n, k);
+                img[c * n + c] ^= 0xFFFFFF;
+                for i in (0..a.len()).filter(|&i| a[i] != b[i]) {
+                    let (x, y) = (i % (n * k) / k, i / (n * k) / k);
+                    assert!(x.abs_diff(c) <= REACH && y.abs_diff(c) <= REACH, "k {k}: change at {x},{y}");
+                }
+                let (x0, x1) = (c - REACH, c + REACH);
+                let crop: Vec<u32> = (x0..x1).flat_map(|y| img[y * n + x0..y * n + x1].to_vec()).collect();
+                let m = mmpx(crop, x1 - x0, x1 - x0, k);
+                assert_eq!(m[(REACH * k) * (x1 - x0) * k + REACH * k], a[(c * k) * n * k + c * k], "k {k}: crop");
+            }
+        }
+    }
+
     /// After a small change the kept picture, with only the changed box redone, equals a picture made from scratch.
     #[test]
     fn presenter_updates_the_changed_box_only() {
-        for look in [Look::Xbrz, Look::Text, Look::Smooth] {
+        for look in [Look::Mmpx, Look::Text, Look::Smooth] {
             for (dw, dh, integer) in [(1280, 960, true), (1920, 1080, true), (1500, 1000, false), (3840, 2160, true)] {
                 let mut f = noisy(7);
                 let mut p = Presenter::default();

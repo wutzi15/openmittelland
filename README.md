@@ -36,7 +36,7 @@ OpenMittelland adds optional features the original does not have. All are off by
 |---|---|---|---|
 | Anzeige und Komfort | Vollbild | F11, Alt+Enter | fullscreen |
 | | Ganzzahlig skalieren | | sharp whole-number scaling (on by default) |
-| | Bild | | Original, Glatt (soft), Schrift (smoothed lettering) or xBRZ (smoothed picture) |
+| | Bild | | Original, Glatt (soft), Schrift (smoothed lettering) or MMPX (smoothed picture) |
 | | Tempo | | game speed 1x to 4x |
 | | Sprache | | German or English for the Extras' own texts |
 | | Hinweise | | tooltips |
@@ -73,7 +73,7 @@ The keys work in the Kontor (some also on the Handel map or the branch screen) a
 #### Display and comfort
 
 - **Vollbild, Ganzzahlig skalieren.** The game is drawn at 640×480 and scaled to the window. Whole-number scaling keeps every pixel sharp and leaves black borders; with it off the picture fills the largest 4:3 area of the window.
-- **Bild.** How the 640×480 picture is enlarged for a big window. *Original* turns every pixel into a block. *Glatt* blends neighbouring pixels (bilinear), which is soft. *Schrift* smooths the edges of the game's lettering with xBRZ and leaves the pictures as blocks; lettering that is painted into a picture (the names on the Handel map, the credits) stays as it is. *xBRZ* smooths the whole picture: clean edges on lettering and figures, while the grain of the painted backgrounds turns into brush strokes. The smoothing needs a window of more than 640×480 and shows best from 1920×1440 (3x) up. xBRZ is by Zenju, used through the `xbrz-rs` crate (GPL-3.0).
+- **Bild.** How the 640×480 picture is enlarged for a big window. *Original* turns every pixel into a block. *Glatt* blends neighbouring pixels (bilinear), which is soft. *Schrift* smooths the edges of the game's lettering with MMPX and leaves the pictures as blocks; lettering that is painted into a picture (the names on the Handel map, the credits) stays as it is. *MMPX* smooths the whole picture: clean edges on lettering and figures, while the painted backgrounds keep most of their grain. The smoothing needs a window of more than 640×480 and shows best from 1920×1440 (3x) up. MMPX is by Morgan McGuire and Mara Gagiu (MIT licence), ported into `gfx.rs`.
 - **Tempo.** Runs the game clock 2, 3 or 4 times faster: report scrolling, waits, animations, films and battles. The music plays at normal speed.
 - **Sprache.** Only the texts OpenMittelland adds (Extras, tooltips, the new windows) switch to English. Everything else is the original's German text, read from your copy of the game.
 - **Hinweise.** Rest the pointer for about half a second on a spot in the Kontor, a room, the Handel map, the branch screen or a menu line, and a label says what a click does. In the Extras window it explains each option. The option has three values: Aus, Ein (a box next to the pointer) and Zeile (a strip along the bottom edge of the screen, or the top edge while the pointer is in the lower half, so it never covers what you point at; the office info stays a box).
@@ -160,4 +160,4 @@ Issues and pull requests are welcome, in English or German.
 
 ## License
 
-GPL-3.0-or-later, see `LICENSE`. The game data you supply stays under its own copyright. The program links the xBRZ scaler (`xbrz-rs`, GPL-3.0-only), so a built binary is distributed under version 3 of the GPL.
+GPL-3.0-or-later, see `LICENSE`. The game data you supply stays under its own copyright.
