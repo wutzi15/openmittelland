@@ -1,7 +1,7 @@
 //! Ours (Extras "Musik"): the original's `MIDSONGS/SONGx.MID` played through a General MIDI SoundFont with
 //! rustysynth. The original sent the files unchanged to a Roland LAPC-I (MT-32 class); the songs carry GM
 //! program numbers and GM drums, so a GM SoundFont is the closest practical sound (rules-73 §1.2). No SoundFont
-//! ships with us.
+//! ships in the game archives; the release offers FluidR3_GM (Frank Wen, MIT) as a separate download.
 
 use rodio::{ChannelCount, SampleRate, Source};
 use rustysynth::{MidiFile, MidiFileSequencer, SoundFont, Synthesizer, SynthesizerSettings};
@@ -13,6 +13,10 @@ use std::{
 
 const RATE: u32 = 44100;
 const BLOCK: usize = 1024;
+/// +4 dB over rustysynth's default master volume: with FluidR3_GM the loudest song (SONGL) peaked at -4.2 dBFS
+/// and the songs' RMS sat around -24..-28 dBFS, quieter than the OGG soundtrack. Samples are clamped to
+/// [-1, 1] in `next`, so a louder SoundFont clips instead of overflowing.
+const GAIN: f32 = 1.584_893; // 10^(4/20)
 
 /// `SONG<c>.MID` for song `n` (1..24), `c` from "0123456789abcdefghijklmno" (rules-14 §1.4).
 pub fn song_file(n: u8) -> Option<String> {
@@ -20,13 +24,30 @@ pub fn song_file(n: u8) -> Option<String> {
     Some(format!("SONG{}.MID", *c as char))
 }
 
-/// The first SoundFont found: `--soundfont` / `MAD_SOUNDFONT`, `soundfont.sf2` in our save folder, then the
-/// usual Linux system paths.
+/// The first SoundFont found, in this order: `--soundfont` / `MAD_SOUNDFONT`, `soundfont.sf2` in our save
+/// folder, `soundfont.sf2` next to the executable (in a macOS bundle: the bundle's `Contents/Resources`, then
+/// next to the `.app`), then the usual Linux system paths.
 pub fn find_font(arg: Option<PathBuf>, user_dir: &Path) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok();
     arg.into_iter()
         .chain([user_dir.join("soundfont.sf2")])
+        .chain(exe.as_deref().map(beside_exe).unwrap_or_default())
         .chain(["/usr/share/soundfonts/default.sf2", "/usr/share/sounds/sf2/FluidR3_GM.sf2", "/usr/share/soundfonts/FluidR3_GM.sf2"].map(PathBuf::from))
         .find(|p| p.is_file())
+}
+
+/// `soundfont.sf2` beside the executable `exe`; for `X.app/Contents/MacOS/exe` also in `X.app/Contents/Resources`
+/// and beside `X.app`.
+fn beside_exe(exe: &Path) -> Vec<PathBuf> {
+    let Some(dir) = exe.parent() else { return vec![] };
+    let mut v = vec![dir.join("soundfont.sf2")];
+    if dir.ends_with("Contents/MacOS")
+        && let Some(contents) = dir.parent()
+    {
+        v.push(contents.join("Resources/soundfont.sf2"));
+        v.extend(contents.parent().and_then(Path::parent).map(|d| d.join("soundfont.sf2")));
+    }
+    v
 }
 
 /// The songs folder and the SoundFont, loaded on the first song.
@@ -76,7 +97,8 @@ pub struct MidiSource {
 
 impl MidiSource {
     pub fn new(font: &Arc<SoundFont>, song: &Arc<MidiFile>) -> Option<Self> {
-        let synth = Synthesizer::new(font, &SynthesizerSettings::new(RATE as i32)).map_err(|e| eprintln!("synth: {e}")).ok()?;
+        let mut synth = Synthesizer::new(font, &SynthesizerSettings::new(RATE as i32)).map_err(|e| eprintln!("synth: {e}")).ok()?;
+        synth.set_master_volume(synth.get_master_volume() * GAIN);
         let mut seq = MidiFileSequencer::new(synth);
         seq.play(song, false);
         Some(Self { seq, l: vec![0.0; BLOCK], r: vec![0.0; BLOCK], pos: 2 * BLOCK })
@@ -95,7 +117,7 @@ impl Iterator for MidiSource {
         }
         let i = self.pos;
         self.pos += 1;
-        Some(if i.is_multiple_of(2) { self.l[i / 2] } else { self.r[i / 2] })
+        Some(if i.is_multiple_of(2) { self.l[i / 2] } else { self.r[i / 2] }.clamp(-1.0, 1.0))
     }
 }
 
@@ -150,6 +172,16 @@ mod tests {
         );
         let info = list(b"INFO", &[chunk(b"ifil", &le16(&[2, 1])), chunk(b"isng", b"EMU8000\0"), chunk(b"INAM", b"tiny\0\0")]);
         chunk(b"RIFF", &[&b"sfbk"[..], &info, &list(b"sdta", &[chunk(b"smpl", &pcm)]), &pdta].concat())
+    }
+
+    #[test]
+    fn soundfont_beside_exe() {
+        let p = |s: &str| PathBuf::from(s);
+        assert_eq!(beside_exe(Path::new("/g/openmittelland")), [p("/g/soundfont.sf2")]);
+        assert_eq!(
+            beside_exe(Path::new("/g/O.app/Contents/MacOS/openmittelland")),
+            [p("/g/O.app/Contents/MacOS/soundfont.sf2"), p("/g/O.app/Contents/Resources/soundfont.sf2"), p("/g/soundfont.sf2")]
+        );
     }
 
     /// Every song of the original parses, and three seconds of each render to finite, non-silent samples

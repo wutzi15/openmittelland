@@ -64,3 +64,43 @@ jobs:
             || gh release create "$GITHUB_REF_NAME" --title "OpenMittelland ${GITHUB_REF_NAME#v}" --notes-file tools/release/NOTES.md \
             || true
           gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+
+  # The optional SoundFont for Extras "Musik: Original (MIDI)" as its own asset, kept out of the game archives:
+  # FluidR3_GM (Frank Wen, MIT) from Debian's pristine fluid-soundfont 3.1 source, both hashes pinned.
+  soundfont:
+    if: github.repository == 'wutzi15/openmittelland'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package
+        run: |
+          curl -fsSLo fluid.tar.gz http://deb.debian.org/debian/pool/main/f/fluid-soundfont/fluid-soundfont_3.1.orig.tar.gz
+          echo "2621acaa1c78e4abdb24bdd163230cc577e61276936d6aa6e3180582142f0343  fluid.tar.gz" | sha256sum -c
+          tar xzf fluid.tar.gz fluid-soundfont-3.1/FluidR3_GM.sf2 fluid-soundfont-3.1/COPYING
+          echo "74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0  fluid-soundfont-3.1/FluidR3_GM.sf2" | sha256sum -c
+          mkdir -p sf dist
+          mv fluid-soundfont-3.1/FluidR3_GM.sf2 sf/soundfont.sf2
+          mv fluid-soundfont-3.1/COPYING sf/COPYING
+          cat > sf/README.txt <<'TXT'
+          SoundFont for OpenMittelland's Extras option "Musik: Original (MIDI)"
+
+          Put soundfont.sf2 next to the program (OpenMittelland.exe or openmittelland;
+          on macOS next to OpenMittelland.app or in its Contents/Resources folder)
+          or in the saves folder (%APPDATA%\mittelland-ad on Windows,
+          ~/.local/share/mittelland-ad elsewhere), then choose Extras -> Musik:
+          Original (MIDI). Without the file the soundtrack plays.
+
+          FluidR3_GM by Frank Wen, MIT license (see COPYING).
+          soundfont.sf2 is FluidR3_GM.sf2, unchanged, from
+          http://deb.debian.org/debian/pool/main/f/fluid-soundfont/fluid-soundfont_3.1.orig.tar.gz
+          sha256 74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0
+          TXT
+          cd sf && zip -9 -X ../dist/openmittelland-soundfont-fluidr3.zip soundfont.sf2 COPYING README.txt
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --title "OpenMittelland ${GITHUB_REF_NAME#v}" --notes-file tools/release/NOTES.md \
+            || true
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
