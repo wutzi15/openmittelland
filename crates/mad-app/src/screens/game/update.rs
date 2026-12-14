@@ -48,7 +48,7 @@ impl Game {
     }
 
     /// The click wait's clock and the cradle's second baby sound.
-    fn tick_waits(&mut self, assets: &Assets, dt_ms: u32) {
+    pub(super) fn tick_waits(&mut self, assets: &Assets, dt_ms: u32) {
         let key = self.wait_key();
         self.timers.wait = Clock { ms: if key == self.timers.wait.key { self.timers.wait.ms + dt_ms } else { 0 }, key };
         if self.timers.cry > 0 {

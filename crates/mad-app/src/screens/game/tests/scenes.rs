@@ -61,7 +61,7 @@ fn real_outro_waits_for_speech() {
     assert_eq!(t, 70_000);
     let mut g = crate::screens::film::Film::new(&assets, "OUTROB.FLC", |_| Next::Stay).unwrap();
     g.hold_ms = 70_000;
-    g.update(&mut ctx, &crate::input::Input { events: vec![Event::Right(0, 0)], ..Default::default() }, 10);
+    g.update(&mut ctx, &crate::input::Input { events: vec![Event::Key(crate::input::Key::Escape)], ..Default::default() }, 10);
     assert!(g.done());
 }
 
@@ -437,6 +437,8 @@ fn real_film_popup() {
     }
     assert!(matches!(g.popups.front(), Some(Popup::Film(_))), "still playing after half a second");
     g.update(&mut ctx, &Input { events: vec![Event::Left(5, 5)], ..Default::default() }, 0);
+    assert!(matches!(g.popups.front(), Some(Popup::Film(_))), "a click does not skip");
+    g.update(&mut ctx, &Input { events: vec![Event::Key(crate::input::Key::Escape)], ..Default::default() }, 0);
     assert!(g.popups.is_empty());
 }
 

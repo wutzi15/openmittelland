@@ -36,26 +36,28 @@ Round 8 (rules-66, 2026-11-19) answered the earlier list; built from it: the yea
 - **Deliberate deviations**: dismissal with a cached net worth of 0 gives r = 0 (the original faults on a divide); loading a save sets the castle table to its start values (the original keeps the running program's, rules-55 §14); denunciation box 0xBCEFC gets both names (the original reads an unset stack slot, rules-56 §5); world fate 4 turns shipments back only when the property index is a valid city (the original reads past the table); 64-bit population arithmetic (the original computes it in 32 bits and wraps, rules-66 §5; ours does not); the music 0x15 of the Privilegien menu is not played (the original plays it only on the 4-MB build).
 - **Options**: music and digital volume scale all output linearly as master levels; no sound-card test (the original forces speech off without one).
 
-## 3. Guesses in mad-app, all [UNVERIFIED]
+## 3. Guesses in mad-app
 
-| what | current choice | where |
-|---|---|---|
-| `$Z` | §8.3: half-height break. Taken literally, text overlaps, so a line with text moves down a full line and an empty line half; `$Y` adds a full line. Pixel A/B (law book, save/load, Löhne at 0 px) supports this | `text.rs` |
-| text colour | dark half for body text; titles `^…_` gold; `$h` runs and hovered/selected choices highlighted (solid red on dark text, outline plus palette 0x01 on gold; `$h` red checked live on the year-end denunciation line) | `text.rs` |
-| justified text (`$B`, default) | only wrapped lines are stretched, the last line is not | `text.rs` |
-| word wrap | greedy at spaces, only for lines with no choices | `text.rs` |
-| ignored codes | flags `$d $n`, waits `$W $V`, `$a` (fixed string not expanded); `$ns` is built (formats §8.6) | `text.rs` |
-| frame tile transforms | 2 = vertical flip, 3 = horizontal, 4 = both | `screens/mod.rs` `draw_window` |
-| hidden start-menu items | original prints `%M$E`; drawn as nothing | `screens/menu.rs` |
-| outro | `OUTRO.FLC` on right click/Escape in the start menu, then quit (not in §7) | `screens/menu.rs` |
-| film skip | Escape, Enter, any click (spec names only Escape) | `screens/film.rs` |
-| intro play modes | the hundreds digit of the cue (modes 3 / 1 / 7) is ignored; all cues play once at full volume | `screens/film.rs` |
-| HOCHZEIT film | header speed (`speed_ms`); every other film plays at its caller's delay (rules-56 §10) | `screens/game.rs` `film` |
-| menu music | §7.1 says `SONG4.MID`; the OGG default plays track `02 Händlertanz` (`OGG_OF_SONG`, rules-14 §4.2); the MIDI option plays `SONG4.MID` itself | `audio.rs` `play_song` |
-| pointer | icons `00-04`, hotspot top-left; only the arrow and the wait wheel (0x16D..0x17C) are used so far | `input.rs` |
-| Kontor and room hotspots | §10.8 rects read as window-relative; labels drawn centred on their position; item text from the item origin without window inset; where the Bezahlung and Handel hotspots overlap (143..255 × 350..385) Bezahlung wins | `screens/game.rs`, `game/rooms.rs` |
-| fonts | `$t` = dark font, `$g` = gold font (fits every §9 use) | `text.rs` |
-| Neuer Spieler refusals | which of the EXE refusals (six players, after 1670, no free start city) wins when several apply | `screens/game.rs` |
+Live check 2026-12-14 against the original (Docker harness, artifacts in `longrun/live-2026-12/`, FIDELITY "Live checks 2026-12-14"). Rows marked [UNVERIFIED] are still guesses.
+
+| what | current choice | where | status |
+|---|---|---|---|
+| `$Z` | §8.3: half-height break. Taken literally, text overlaps, so a line with text moves down a full line and an empty line half; `$Y` adds a full line | `text.rs` | `$Z` confirmed 2026-12-14: start menu, Aufträge, Spielerzahl, player creation 0 px; the Neuer Spieler refusal (`$Z` around a `$h` line) matches line for line (`menu`, `missions`, `count`, `create*`, `six5`). `$Y` [UNVERIFIED]: no screen with it reached |
+| text colour | dark half for body text; titles `^…_` dark with ornaments; gold font labels; `$h` runs and hovered/selected choices highlighted (solid red on dark text, outline plus palette 0x01 on gold) | `text.rs` | confirmed 2026-12-14 for dark body text, titles, `$h` red, hovered dark choices (Männlich, "750 Taler") and gold labels (0 px: `create3`, `gold`, `ov-hover`); hovered gold choices [UNVERIFIED] |
+| justified text (`$B`, default) | only wrapped lines are stretched, the last line is not | `text.rs` | confirmed 2026-12-14: year-end world line, both games stretch the wrapped lines and not the last (`t4*.png`, different event text by RNG) |
+| word wrap | greedy at spaces, only for lines with no choices | `text.rs` | confirmed 2026-12-14: Aufgeben box, Bewerbung refusal, chronicle page, Spielerzahl at 0..29 px apart from labels and pointer (`giveup`, `bew`, `t5`, `count`) |
+| ignored codes | flags `$d $n`, waits `$W $V`, `$a` (fixed string not expanded); `$ns` is built (formats §8.6) | `text.rs` | [UNVERIFIED]; not reached in this round (`$W` in the pre-fight pages and `$a` in the applicants window are handled at their call sites and were A/B'd earlier) |
+| frame tile transforms | 2 = vertical flip, 3 = horizontal, 4 = both | `screens/mod.rs` `draw_window` | confirmed 2026-12-14: every window frame of the start menu, Aufträge and Spielerzahl 0 px |
+| hidden start-menu items | original prints `%M$E`; drawn as nothing | `screens/menu.rs` | confirmed 2026-12-14: start menu without "Laden" 0 px, pointer included (`menu`) |
+| outro | the start menu ignores a right click and Escape; the outro plays only in the game-end scenes (rules-56 §4) | `screens/menu.rs` | fixed 2026-12-14: the original stays in the start menu on a right click inside and outside the window and on Escape (`outro-*.png`); ours played `OUTRO.FLC` and quit |
+| film skip | Escape only (rules-15 "Esc aborts") | `screens/film.rs` | fixed 2026-12-14: Enter, Space, left and right clicks do not skip the intro, Escape does (`skip-*.png`); ours skipped on all of them |
+| intro play modes | the hundreds digit of the cue (modes 3 / 1 / 7) is ignored; all cues play once at full volume | `screens/film.rs` | [UNVERIFIED]: the harness has no audio capture (dummy SDL audio driver; the DOSBox-X wave capture key wrote nothing) |
+| HOCHZEIT film | header speed (`speed_ms`); every other film plays at its caller's delay (rules-56 §10) | `screens/game.rs` `film` | [UNVERIFIED]: no wedding reached in the harness |
+| menu music | §7.1 says `SONG4.MID`; the OGG default plays track `02 Händlertanz` (`OGG_OF_SONG`, rules-14 §4.2); the MIDI option plays `SONG4.MID` itself | `audio.rs` `play_song` | confirmed 2026-12-14: the original opens `MIDSONGS/SONG4.MID` when the start menu opens (file opens traced with strace on DOSBox-X, `restart-strace.sh`) |
+| pointer | icons `00-04`, hotspot top-left; the wheel (0x16D..0x17C) on click waits | `input.rs` | confirmed 2026-12-14: arrow hotspot top-left (start menu 0 px with the pointer at 100,100), plus/minus by half on the Löhne percentages (fixed: ours showed the arrow; `spin-*`, 0 px), the wheel on "Nächster Spieler" (fixed: ours showed the arrow; `n1`, `t7..t9`) |
+| Kontor and room hotspots | §10.8 rects read as window-relative; labels drawn centred on their position; item text from the item origin without window inset; where the Bezahlung and Handel hotspots overlap (143..255 × 350..385) Bezahlung wins | `screens/game.rs`, `game/rooms.rs` | confirmed 2026-12-14: hover at (200,370) shows "Bezahlung", at (260,360) "Handel", a click at (200,370) opens the Löhne (`ov-*`, 0..18 px) |
+| fonts | `$t` = dark font, `$g` = gold font (fits every §9 use) | `text.rs` | confirmed 2026-12-14 with the screens above |
+| Neuer Spieler refusals | six players first, then the year, then no free start city; box (140, 140, 360, 200), closed by a right click | `screens/game/act.rs` | confirmed 2026-12-14 with `mklive six` (six humans in 1680: the six-player text) and `mklive late` (the year text); box fixed from (140, 160, 360, 160), now 19 px (the label) (`six5`, `late`). The no-start-city text cannot be reached with fewer than six humans |
 
 ## 4. Readings in mad-sim where the spec is silent or ambiguous
 

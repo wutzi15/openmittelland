@@ -1352,7 +1352,8 @@ impl Game {
         let inner = match self.popups.front()? {
             Popup::Report(_) | Popup::YearReport(_) | Popup::Chronicle(_) if self.scroll.s < self.scroll.target => return None,
             Popup::Report(_) | Popup::YearReport(_) | Popup::Chronicle(_) => self.scroll.bottom as usize,
-            Popup::Award(_) | Popup::Bill(..) | Popup::Will(_) | Popup::Ertraege { .. } => 0,
+            // "Nächster Spieler" waits with the wheel too (live 2026-12-14, 4 to 24 s after it opened)
+            Popup::Award(_) | Popup::Bill(..) | Popup::Will(_) | Popup::Ertraege { .. } | Popup::NextPlayer(_) => 0,
             Popup::Scene { boxes, .. } | Popup::Court { boxes, .. } if hold_of(&boxes[0].1).is_none() => boxes.len(),
             // the election's click steps (candidate lines, result) show the wheel; votes and the prompt do not (live A/B)
             Popup::Election(el) if el.steps.get(el.pos).is_some_and(|st| !st.timed && !st.ask) => 1000 + el.pos,

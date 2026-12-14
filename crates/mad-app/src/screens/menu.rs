@@ -116,19 +116,14 @@ fn main_menu_screen(assets: &Assets) -> Box<dyn Screen> {
         Some(1) => Next::Go(load_dialog(ctx.assets)),
         Some(2) => Next::Go(load_game(ctx.assets, last_slot(ctx.assets), None)),
         Some(_) => Next::Go(super::net::menu(ctx.assets)),
-        None => outro(ctx.assets),
+        // right click and Escape do nothing here (live 2026-12-14); the outro plays on leaving a game
+        None => Next::Stay,
     }))
 }
 
 pub fn main_menu(ctx: &mut Ctx) -> Box<dyn Screen> {
     ctx.audio.play_song(ctx.music_dir.as_deref(), MENU_SONG);
     main_menu_screen(ctx.assets)
-}
-
-/// Right click in the start menu plays the outro, then quits. Where the original plays the outro is
-/// not in §7; this is [UNVERIFIED].
-fn outro(assets: &Assets) -> Next {
-    Film::new(assets, "OUTRO.FLC", |_| Next::Quit).map_or(Next::Quit, |f| Next::Go(Box::new(f.delay_cs(10))))
 }
 
 /// Stored at `0x85CBE` as the menu index: 0 Leicht, 1 Mittel, 2 Schwer, 3 none (rules-10 §1).
@@ -324,6 +319,23 @@ mod tests {
         let pick = SeedPick { difficulty: 3, count: 1, typed: b"99999".to_vec() };
         assert_eq!(pick.typed_seed(), SEED_MAX);
         assert_eq!(SeedPick { typed: b"42".to_vec(), ..pick }.typed_seed(), 42);
+    }
+
+    /// The start menu ignores a right click and Escape (live 2026-12-14, `longrun/live-2026-12/outro-*.png`).
+    #[test]
+    fn real_menu_right_click_stays() {
+        let Some(assets) = crate::screens::game::tests::test_assets() else { return };
+        let mut audio = crate::audio::Audio::new(false);
+        let mut ctx = Ctx { assets: &assets, audio: &mut audio, music_dir: None };
+        // an autosave, so that the start menu shows instead of the missions
+        std::fs::create_dir_all(&assets.user_saves).unwrap();
+        std::fs::write(assets.user_saves.join("GAME5.DAT"), b"").unwrap();
+        assert!(menu_items(&assets)[2]);
+        let mut m = main_menu_screen(&assets);
+        for e in [Event::Right(320, 240), Event::Key(Key::Escape)] {
+            assert!(matches!(m.update(&mut ctx, &Input { events: vec![e], ..Input::default() }, 10), Next::Stay));
+        }
+        std::fs::remove_dir_all(&assets.user_saves).ok();
     }
 
     /// Ours: the history list shows the newest saves first; screenshots of it and the game-number screen with MAD_SHOT_DIR.

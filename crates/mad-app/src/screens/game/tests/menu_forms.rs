@@ -1,6 +1,7 @@
 use super::*;
 
-/// "Neuer Spieler" opens the creation screen before 1671 and refuses afterwards.
+/// "Neuer Spieler" opens the creation screen before 1671 and refuses afterwards, in the box (140, 140, 360, 200)
+/// (live 2026-12-14, `longrun/live-2026-12/late-orig.png`, `six5-orig.png`).
 #[test]
 fn real_new_player_guard() {
     let Some(assets) = test_assets() else { return };
@@ -11,6 +12,7 @@ fn real_new_player_guard() {
     assert!(matches!(g.act(Action::NewPlayer, &mut ctx), Next::Go(_)));
     g.st.year = 1671;
     assert!(matches!(g.act(Action::NewPlayer, &mut ctx), Next::Stay) && !g.popups.is_empty());
+    assert!(matches!(g.popups.front(), Some(Popup::Choice { rect: [140, 140, 360, 200], .. })));
 }
 
 /// rules-42 §1, rules-43 §2: the Grafik screen's scrolling row is the text speed with the EXE's six labels.

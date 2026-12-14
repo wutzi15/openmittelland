@@ -390,7 +390,7 @@ impl Game {
         let items: Vec<&[u8]> = d.items.iter().map(Vec::as_slice).collect();
         text::draw(frame, &assets.font, &text::layout(&assets.font, &d.text, &items, &[], w, &[]), ox, oy);
         if r == Room::Bezahlung {
-            self.draw_wages(frame, assets);
+            self.draw_wages(frame, assets, if hover { mouse } else { (-1, -1) });
         }
         // a dialog opened from a hotspot leaves its label on screen (live captures), like the Kontor's
         let at = if hover { Some(mouse) } else if self.popups.is_empty() || self.branch.is_some() { None } else { self.spot_click };
@@ -419,8 +419,10 @@ impl Game {
     const STACK_BOTTOM: i32 = 398;
 
     /// Löhne (§10.3): four gold headings, a stack of coins per wage level and the percentage.
-    fn draw_wages(&self, frame: &mut Frame, assets: &Assets) {
+    fn draw_wages(&self, frame: &mut Frame, assets: &Assets, mouse: (i32, i32)) {
         let Some(h) = self.me() else { return };
+        // the hovered percentage lights as a whole (live 2026-12-14)
+        let lit = self.wage_at(assets, mouse).map(|(k, ..)| k);
         let p = &self.st.persons[h];
         let pays = [p.pay_directors(), p.pay_workers(), p.pay_mercs(), p.pay_robbers()];
         let heads = ["Direktoren", "Arbeiter", "Söldner", "Räuber"];
@@ -433,40 +435,43 @@ impl Game {
             for i in 0..n {
                 frame.blit(coin, cx - coin.width as i32 / 2, Self::STACK_BOTTOM - 12 - 5 * i);
             }
-            text::draw(frame, &assets.font, &Self::wage_pct(assets, pays[k]), cx - 50 - 12, 396);
+            text::draw(frame, &assets.font, &Self::wage_pct(assets, pays[k], lit == Some(k)), cx - 50 - 12, 396);
         }
     }
 
     /// The percentage: a 3-digit `%m` item reserving its width (formats §8.6), then "%".
-    pub(super) fn wage_pct(assets: &Assets, level: u8) -> text::Laid {
+    pub(super) fn wage_pct(assets: &Assets, level: u8, lit: bool) -> text::Laid {
         let adv = |c: u8| assets.font.advance[c as usize] as i32;
         let w = 2 * adv(b'.') / 3 + 3 * adv(b'0');
         // three digits with leading zeros (live: "094 %")
         let num = [vec![text::PAD_MARK, w as u8], t(&format!("{level:03}"))].concat();
-        text::layout(&assets.font, b"$g$C%m%%", &[&num], &[], 100 + 24, &[])
+        text::layout(&assets.font, b"$g$C%m%%", &[&num], &[], 100 + 24, if lit { &[0] } else { &[] })
     }
 
     /// rules-54: the coin stacks are pictures; the percentage item is a 3-digit spinner (50..150). The digit under
     /// the mouse picks the step 100/10/1, the upper half adds, the lower subtracts; an odd result moves one more.
-    pub(super) fn wage_click(&mut self, assets: &Assets, (x, y): (i32, i32)) {
-        let Some(h) = self.me() else { return };
-        let p = &self.st.persons[h];
+    /// The wage digit under `(x, y)`: (row, step, +1 in its upper half or -1 in its lower half).
+    pub(super) fn wage_at(&self, assets: &Assets, (x, y): (i32, i32)) -> Option<(usize, i32, i32)> {
+        let p = &self.st.persons[self.me()?];
         let pays = [p.pay_directors(), p.pay_workers(), p.pay_mercs(), p.pay_robbers()];
-        for (k, &cx) in Self::WAGE_X.iter().enumerate() {
+        Self::WAGE_X.iter().enumerate().find_map(|(k, &cx)| {
             let (ox, oy) = (cx - 50 - 12, 396);
-            let Some(it) = Self::wage_pct(assets, pays[k]).items.first().map(|i| text::Item { x: i.x + ox, y: i.y + oy, ..*i }) else { continue };
-            if !it.contains(x, y) {
-                continue;
-            }
+            let it = Self::wage_pct(assets, pays[k], false).items.first().map(|i| text::Item { x: i.x + ox, y: i.y + oy, ..*i })?;
             // ponytail: digit by thirds of the item rect, the per-digit glyph boxes if a capture disagrees
             let step = [100, 10, 1][((x - it.x) * 3 / it.w).clamp(0, 2) as usize];
-            let dir = if y < it.y + it.h / 2 - 2 { 1 } else { -1 };
-            let mut v = (pays[k] as i32 + dir * step).clamp(50, 150);
-            if v % 2 != 0 {
-                v = (v + dir).clamp(50, 150);
-            }
-            self.sim(assets, Command::SetPay { which: k as u8, pct: v as u8 });
+            it.contains(x, y).then_some((k, step, if y < it.y + it.h / 2 - 2 { 1 } else { -1 }))
+        })
+    }
+
+    pub(super) fn wage_click(&mut self, assets: &Assets, pos: (i32, i32)) {
+        let Some((k, step, dir)) = self.wage_at(assets, pos) else { return };
+        let p = &self.st.persons[self.me().unwrap()];
+        let pay = [p.pay_directors(), p.pay_workers(), p.pay_mercs(), p.pay_robbers()][k];
+        let mut v = (pay as i32 + dir * step).clamp(50, 150);
+        if v % 2 != 0 {
+            v = (v + dir).clamp(50, 150);
         }
+        self.sim(assets, Command::SetPay { which: k as u8, pct: v as u8 });
     }
 
     /// Hotspot action at `pos`, if any.

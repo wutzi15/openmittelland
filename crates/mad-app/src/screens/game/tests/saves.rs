@@ -14,6 +14,9 @@ fn real_live_ab_screens() {
     let src = subst(&assets.text(addr::NEXT_PLAYER), b"%1N1", &t(&g.person_name(h as u8)));
     g.popups.push_back(Popup::NextPlayer(subst(&src, b"%1N4", &t(&g.rank(h)))));
     shot(&g, &assets, "ab_next");
+    // the original shows the wait wheel on this page (live 2026-12-14, `longrun/live-2026-12/t7..t9.png`)
+    g.tick_waits(&assets, 0);
+    assert!(matches!(g.draw(&mut crate::gfx::Frame::new(assets.palette), &assets, (300, 300)), Some(Cursor::Wheel(_))));
     g.popups.clear();
     shot(&g, &assets, "ab_kontor");
     g.report_year = Some(1600);
@@ -273,12 +276,15 @@ fn real_orig_save_screens() {
     let before = pay(&g);
     g.wage_click(&assets, (270, 250));
     assert_eq!(pay(&g), before);
-    let it = Game::wage_pct(&assets, 100).items[0];
+    let it = Game::wage_pct(&assets, 100, false).items[0];
     let (x0, y0) = (270 - 62 + it.x, 396 + it.y);
     g.wage_click(&assets, (x0 + it.w - 2, y0 + it.h - 2));
     assert_eq!(pay(&g), 98, "units digit down: −1, then even");
     g.wage_click(&assets, (x0 + 2, y0 + 2));
     assert_eq!(pay(&g), 150, "hundreds up, clamped");
+    // the plus/minus pointer by half over a percentage (live 2026-12-14, `longrun/live-2026-12/spin-*.png`)
+    let cur = |m| g.draw(&mut crate::gfx::Frame::new(assets.palette), &assets, m);
+    assert!(matches!((cur((x0 + 2, y0 + 2)), cur((x0 + 2, y0 + it.h - 2)), cur((270, 250))), (Some(Cursor::Plus), Some(Cursor::Minus), Some(Cursor::Arrow))));
     shot_at(&g, &assets, "os_wages150", (x0 + 2, y0 + 2));
     g.sim(&assets, Command::SetPay { which: 1, pct: 94 });
     shot_at(&g, &assets, "os_wages94", (284, 418));

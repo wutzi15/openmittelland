@@ -285,6 +285,12 @@ impl Game {
                     text::draw(frame, &assets.font, &text::layout(&assets.font, &src, &[], &[], w, &[]), lx - w / 2, ly - 12);
                 }
             }
+            // the wage percentages show the plus/minus pointer by half (live 2026-12-14)
+            None if free && self.room == Some(Room::Bezahlung) => {
+                if let Some((_, _, dir)) = self.wage_at(assets, mouse) {
+                    cursor = Cursor::for_half(dir > 0, true);
+                }
+            }
             None => {}
         }
         }

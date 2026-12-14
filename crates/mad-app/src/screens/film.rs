@@ -1,6 +1,7 @@
 //! FLC cutscenes. Films run in VGA 320×200 mode (`formats.md` §8.1, §8 answer 6): a 320-wide film is
 //! shown 1:1 in that mode, which the 640×480 framebuffer reproduces by mapping screen (x, y) to mode
-//! (x/2, y·200/480). Escape, Enter or a click skips.
+//! (x/2, y·200/480). Only Escape skips (rules-15: "Esc aborts"; live 2026-12-14: Enter, Space and clicks
+//! do not skip the intro).
 
 use super::{Ctx, Next, Screen};
 use crate::{assets::Assets, gfx::{Frame, H, W}, input::{Cursor, Event, Input, Key}};
@@ -108,7 +109,7 @@ fn intro_segment(shown: usize) -> usize {
 
 impl Screen for Film {
     fn update(&mut self, ctx: &mut Ctx, input: &Input, dt_ms: u32) -> Next {
-        let skip = input.events.iter().any(|e| matches!(e, Event::Left(..) | Event::Right(..) | Event::Key(Key::Escape | Key::Enter)));
+        let skip = input.events.contains(&Event::Key(Key::Escape));
         if skip {
             return self.finish(ctx);
         }
@@ -161,5 +162,20 @@ mod tests {
         // 1241 ends segment 15 and 1242 segment 16: frame 1242 is already segment 17
         assert_eq!((seg(1240), seg(1241), seg(1242)), (15, 16, 17));
         assert_eq!((seg(1581), seg(1590)), (23, 23));
+    }
+
+    /// Only Escape skips a film (live 2026-12-14, `longrun/live-2026-12/skip-*.png`).
+    #[test]
+    fn real_only_escape_skips() {
+        use super::*;
+        let Some(assets) = crate::screens::game::tests::test_assets() else { return };
+        let mut audio = crate::audio::Audio::new(false);
+        let mut ctx = Ctx { assets: &assets, audio: &mut audio, music_dir: None };
+        let mut f = Film::new(&assets, "OUTRO.FLC", |_| Next::Quit).unwrap();
+        let input = |e| Input { events: vec![e], ..Input::default() };
+        for e in [Event::Left(320, 240), Event::Right(320, 240), Event::Key(Key::Enter), Event::Key(Key::Char(b' '))] {
+            assert!(matches!(f.update(&mut ctx, &input(e), 1), Next::Stay));
+        }
+        assert!(matches!(f.update(&mut ctx, &input(Event::Key(Key::Escape)), 1), Next::Quit));
     }
 }

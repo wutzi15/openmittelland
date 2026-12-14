@@ -5,7 +5,7 @@ Built only from `docs/spec`, `docs/re` and `mad-assets`. Guesses and placeholder
 ## Run
 ```
 export MAD_DATA=…/MittellandAD/game/disk/MITTELL
-cargo run -p mad-app                          # intro → start menu (Escape/click skips)
+cargo run -p mad-app                          # intro → start menu (Escape skips)
 cargo run -p mad-app -- --start menu|missions|players [--mute] [--sample 2D0]
 # headless: N ticks of 10 ms, then dump the 640x480 framebuffer
 cargo run -p mad-app -- --start players --type 'Anna@0' --click 293,423@1 --frames 3 --mouse 300,250 --screenshot out.png

@@ -10,12 +10,19 @@
 //!   priv: anna is Sakristan of county 10 and has applied for the vacant Abt seat (privileged candidate line)
 //!   solo: as apply, anna has applied alone (no election: 0xC1998 on the place picture)
 //!   dismiss: anna holds seat 3 of city 3 with a huge cached net worth (dismissed at the year end)
+//!   six: six humans (anna in city 3, the others in cities 0, 1, 2, 4, 5) in 1680 (both "Neuer Spieler" refusals apply)
+//!   late: anna alone in 1680 ("Neuer Spieler" refused for the year)
 use mad_sim::{heap, state::NONE, world::HumanSetup, State};
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let mode = a[2].as_str();
-    let mut st = State::new_game(1, 0, &[HumanSetup { name: "anna".into(), gender: 0, religion: 1, colour: 0, hotkey: b'a', city: 3, mission: None }]).unwrap();
-    st.year = 1601;
+    let human = |name: String, k: u8, city| HumanSetup { name, gender: 0, religion: 1, colour: k, hotkey: b'a' + k, city, mission: None };
+    let mut setups = vec![human("anna".into(), 0, 3)];
+    if mode == "six" {
+        setups.extend([0u8, 1, 2, 4, 5].into_iter().zip(1..).map(|(c, k)| human(format!("sp{}", k + 1), k, c)));
+    }
+    let mut st = State::new_game(1, 0, &setups).unwrap();
+    st.year = if matches!(mode, "six" | "late") { 1680 } else { 1601 };
     let h = st.humans().next().unwrap();
     st.persons[h].set_cash_raw(5_000_000);
     st.persons[h].set_life(60);

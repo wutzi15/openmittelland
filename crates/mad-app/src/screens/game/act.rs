@@ -279,7 +279,7 @@ impl Game {
                     let refusal = if self.st.humans().count() >= 6 { 0xBDCD0 } else if self.st.year >= 1671 { 0xBDD54 } else { 0xBDDC4 };
                     let mut f = Form::new(&ctx.assets.text(refusal));
                     f.bind(ctx.assets.text(addr::JA), Action::Close);
-                    self.popups.push_front(f.popup_at([140, 160, 360, 160]));
+                    self.popups.push_front(f.popup_at([140, 140, 360, 200]));
                 } else {
                     return Next::Go(Box::new(crate::screens::setup::PlayerSetup::join(self.st.clone())));
                 }
