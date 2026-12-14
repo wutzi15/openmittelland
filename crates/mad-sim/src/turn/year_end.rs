@@ -25,13 +25,9 @@ impl State {
                         // counter reaches 0 and their troops never return (they were never taken)
                         25 => self.siege_tick(i, ch, ev),
                         26 => self.relief_tick(i, ev),
-                        27 => self.tribute_tick(i, ev),
                         22 => self.duel(i, ev),
-                        28 => {
-                            if self.heap.recs[i][3] == 0 {
-                                self.hold_feast(i, ev);
-                            }
-                        }
+                        // rules-76 §2.2: tribute (27) and feast (28) take the default arm here (deleted at 0, no
+                        // payment, no feast); their handlers run only in the human turn-end settlement
                         _ => {
                             if self.heap.recs[i][3] == 0 {
                                 self.heap.delete(i);

@@ -366,3 +366,21 @@ fn rules04b_s3_6_record_pass_in_person_order() {
     assert_eq!((st.persons[9].favour(5) as u32, st.persons[5].favour(9) as u32), (f95 + a, f59 + b));
 }
 
+/// rules-76 §2.2: the year-end record pass gives types 27 (tribute) and 28 (feast) only the default arm: ticked,
+/// deleted at 0, no payment and no feast (no RNG).
+#[test]
+fn rules76_s2_2_year_end_tribute_feast_default() {
+    let mut st = State::blank(7);
+    st.person_init(5, 0, 0, 0);
+    let t = st.heap.alloc(27, 5, NONE, 1).unwrap();
+    st.heap.recs[t][5..9].copy_from_slice(&500u32.to_le_bytes());
+    let f = st.heap.alloc(28, 5, NONE, 1).unwrap();
+    let keep = st.heap.alloc(27, 5, NONE, 3).unwrap();
+    let (cash, r) = (st.persons[5].cash(), st.rng);
+    st.computer_record_pass(&mut Auto, &mut vec![]);
+    assert!(!st.heap.live(t) && !st.heap.live(f));
+    assert_eq!(st.heap.recs[keep][3], 2);
+    assert_eq!(st.persons[5].cash(), cash);
+    assert!(st.rng == r);
+}
+
