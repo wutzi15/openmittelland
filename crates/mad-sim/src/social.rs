@@ -39,9 +39,10 @@ impl State {
         let (p, b, mus, size) = (r[1] as usize, r[2] as usize, r[4] as i32, r[5] as u32);
         let c = (mus + 1) * 1000 + self.cost500();
         self.pay(p, c);
-        let n = (self.office_income(p) + self.standing(p, 1)) / 130;
+        // rules-76 §2.4: x/130 + 1 iterations, unsigned division
+        let n = (self.office_income(p) + self.standing(p, 1)) as u32 / 130 + 1;
         let mut g = 0u32;
-        for _ in 0..n.max(0) {
+        for _ in 0..n {
             g += self.r(size + 2) + 2;
         }
         let take = |st: &mut State, need: u32, goods: [usize; 3]| -> bool {
@@ -65,8 +66,9 @@ impl State {
                     heap::w32(&mut self.heap.recs[i], 5, v);
                 }
         for _ in 0..g / 4 {
-            let x = self.r(192) as usize;
+            // rules-76 §2.4: the amount rand(q + 1) first, then the person rand(192)
             let v = self.ri(q as i32 + 1);
+            let x = self.r(192) as usize;
             self.favour_increase(p, x, v);
         }
         self.heap.delete(ri);
@@ -336,6 +338,35 @@ mod tests {
         st.hold_feast(i, &mut ev);
         let Event::Feast { quality, guests, .. } = ev[0] else { panic!() };
         assert_eq!(quality, if guests == 0 { 5 } else { 2 });
+    }
+
+    /// rules-76 §2.4: draw order Fy (rand(60)), standing, (x/130 + 1) × rand(A+2), then (G/4) × (rand(q+1), rand(192)).
+    #[test]
+    fn rules76_s2_4_feast_draws() {
+        let mut st = State::new_game(1, 3, &[HumanSetup::test(1)]).unwrap();
+        let h = st.current as usize;
+        st.persons[h].set_loc(1);
+        st.persons[h].set_idx(6);
+        let b = st.branch_at(h, 1).unwrap();
+        st.plan_feast(h, b, 2, 4, 0);
+        let i = st.heap.find(28, h as u8, ANY).unwrap();
+        st.heap.recs[i][3] = 0;
+        let mut ex = st.clone();
+        ex.cost500();
+        let n = (ex.office_income(h) + ex.standing(h, 1)) as u32 / 130 + 1;
+        let g: u32 = (0..n).map(|_| ex.r(4) + 2).sum();
+        let mut ev = vec![];
+        st.hold_feast(i, &mut ev);
+        let Event::Feast { quality, guests, .. } = ev[0] else { panic!() };
+        assert_eq!(guests, g);
+        assert!(g >= 8 && quality > 0, "favour loop exercised: {g} {quality}");
+        for _ in 0..g / 4 {
+            let v = ex.ri(quality as i32 + 1);
+            let x = ex.r(192) as usize;
+            ex.favour_increase(h, x, v);
+        }
+        assert!(st.rng == ex.rng);
+        assert!((0..PERSONS).all(|x| st.persons[x].favour(h) == ex.persons[x].favour(h)));
     }
 
     /// rules-08 §4: leaving the church costs NW/10 and drops a church office.
