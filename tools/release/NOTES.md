@@ -1,30 +1,29 @@
-## What's new in 0.3.0
+## What's new in 0.4.0
 
-**More Extras.** All off by default, as before; the Extras window (Tab) now has three pages: display and comfort, helpers, house rules.
+**Network game.** Hot seat over a local network or the internet (Extras → Hausregeln → "Netzwerkspiel", or `--host` / `--join`). One machine hosts and runs the game; the others see its picture, hear its sound and play their own players when it is their turn.
 
-- House rules: **Erbfolge** (the eldest living child inherits when no heir is named, so a house with children does not die out), **Marktsättigung** (selling much in one city in one turn pays less per unit; the branch screen shows what a sale pays now), **Handelnde Konkurrenz** (computer players with a branch produce and sell goods) and **Stiftungen** (endow a building in a city where you have a branch: costly, raises the city's wealth and the citizens' favour).
-- Helpers: **Kostenwarnung** asks "Trotzdem kaufen?" before a residence, storage, transporter, gift or castle purchase that would overdraw your cash, and shows the order costs in red when they exceed your cash; **Kreditübersicht** adds total debt, yearly interest and the next due year to the Kreditbuch; **Bericht mit Namen** heads the turn report with the player's name in hot-seat games.
-- The price table explains its gold and red numbers in a line under the table.
+- The host shows a join code; without it nobody connects. The connection is encrypted, and a machine that guesses wrong five times is locked out.
+- Over the internet the host asks the router to open the port (UPnP) and shows the internet address. If the router refuses, forward TCP port 16000 by hand. UPnP is new and has not yet been tried on many routers.
+- Remote players can play their turns but cannot save, load, quit or change options on the host.
 
-**Closer to the original.**
+**Sound and picture.**
 
-- A denounced officer's appointer can no longer gain favour from it; as in the original, the favour falls.
-- Mission 21 (strict law books) works as in the original: the start laws no longer fulfil it by themselves.
-- Computer castle lots reach the auction again, and large computer trade shipments wrap like the original's.
+- Extras → "Musik: Original (MIDI)" plays the game's own MIDI songs instead of the soundtrack (see below for the SoundFont).
+- The debtors' tower has its ambient sounds, and battles play their sounds at the original's moments.
+- Extras → "Bild" chooses how the picture is scaled on large screens: Original (sharp pixels), Glatt (smooth), Schrift (smoothed lettering only) or MMPX (pixel-art smoothing of the whole picture).
 
-**Fixes.**
+**Closer to the original.** Year ends were compared against the original's across 315 years of a long game. Of the years that can be compared exactly, all but one now come out byte-identical. Fixes that made this possible include the order of random draws in computer auctions, who receives lot money, a sold residence costing the seller favour, computer plaintiffs paying their witnesses, and which persons the yearly pass reaches.
 
-- Saves work when the game data lives in your home, Games or Downloads folder; a failed save now shows a message.
-- Closing the window saves like "Spiel beenden"; `--save-dir` also keeps prefs and options there.
-- Loading a broken save keeps the running game.
-- Clicking an already answered choice no longer loses the question that follows.
-- The bankruptcy report names the right player, and in hot-seat games each report keeps its owner's banner.
-- Clicks in the black bars beside the picture are ignored; held keys no longer repeat Esc, F11 or Enter.
-- The Kreditbuch shows the third and fourth loan, and the chronicle's pages no longer overlap their links.
-- Many crashes on unusual input are gone: every command is checked before it runs.
+**Other changes.**
+
+- Handelnde Konkurrenz: computer houses now send real shipments, which can be raided and tolled.
+- Kostenwarnung names the overdraft you can still get away with and warns harder beyond it.
+- A damaged save is refused when loading instead of crashing the game later.
+- Each archive now contains `THIRD-PARTY-LICENSES.txt` with the licences of the libraries OpenMittelland uses.
 
 ## Recently
 
+- **0.3.0**: more Extras (house rules Erbfolge, Marktsättigung, Handelnde Konkurrenz, Stiftungen; Kostenwarnung, Kreditübersicht, Bericht mit Namen); a hardened simulation; many fixes.
 - **0.2.0**: Extras (game speed, skipping, tooltips, debt warnings, production helper, price table, chronicle, house rules); a year end byte-exact with the original.
 - **0.1.7**: computer persons act like in the original; a playtest save from 1619 matched the original's year end except for 40 bytes.
 - **0.1.6**: the turn end reads as one window: courtship gifts and adventure offers appear under the report text, answered menus stay in place.
