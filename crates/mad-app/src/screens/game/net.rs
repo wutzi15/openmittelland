@@ -20,6 +20,27 @@ fn asked(q: &Ask) -> Option<u8> {
 }
 
 impl Game {
+    /// What another machine's player may not do, as his input is dropped for it: the host's session and machine
+    /// belong to the host (save, load, quit, a new player, undo, the Spieloptionen and Extras windows and their
+    /// settings). Checked where windows open (`open`), where actions run (`act_now`) and at the banner that enters
+    /// the Spieloptionen room (`click_kontor`).
+    pub(super) fn host_only(&self, a: &Action) -> bool {
+        self.remote
+            && match a {
+                Action::Open(Menu::Quit | Menu::Save | Menu::Load | Menu::Options | Menu::Extras(..) | Menu::Music | Menu::Graphics)
+                | Action::Room(Some(Room::Optionen))
+                | Action::Quit
+                | Action::Save(..)
+                | Action::SaveName(..)
+                | Action::Load(..)
+                | Action::Undo
+                | Action::NewPlayer
+                | Action::Opt(..) => true,
+                Action::Confirm(_, a) | Action::Sure(a) => self.host_only(a),
+                _ => false,
+            }
+    }
+
     /// The human players in turn order and the one whose machine may act now. In the Kontor and its reports that is
     /// the player whose turn (or finished turn's window) is on screen. A question goes to the human it names; one
     /// that names nobody belongs to the player whose command asked it, except after the year's last turn end, where

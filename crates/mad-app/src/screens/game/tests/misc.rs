@@ -212,3 +212,39 @@ fn spot_table() {
         }
     }
 }
+
+/// Network game: another machine's player gets the Kontor but not the host's menus. With remote input the banner
+/// (Spieloptionen), Tab (Extras), the save and load windows and a save itself do nothing; the host's own input
+/// opens them.
+#[test]
+fn real_remote_player_cannot_use_host_menus() {
+    let Some(assets) = test_assets() else { return };
+    let mut g = Game::start(&assets, State::new_game(9, 3, &[mad_sim::world::HumanSetup::test(4)]).unwrap());
+    g.popups.clear();
+    let mut audio = crate::audio::Audio::new(false);
+    let mut ctx = ctx_for(&assets, &mut audio);
+    let input = |e: Event| crate::input::Input { events: vec![e], ..Default::default() };
+    let save = |k: u8| assets.user_saves.join(format!("GAME{k}.DAT"));
+    g.set_remote(true);
+    g.update(&mut ctx, &input(Event::Left(320, 30)), 0);
+    assert_eq!(g.room, None, "the banner entered Spieloptionen");
+    g.update(&mut ctx, &input(Event::Key(Key::Tab)), 0);
+    for m in [Menu::Save, Menu::Load, Menu::Quit, Menu::Options] {
+        g.open(&assets, m);
+    }
+    assert!(g.popups.is_empty(), "a host menu opened for a remote player");
+    g.popups.push_front(Popup::Report(vec![]));
+    assert!(matches!(g.act(Action::Save(1), &mut ctx), Next::Stay));
+    assert!(!save(1).exists(), "a remote player saved");
+    // the host's own player
+    g.set_remote(false);
+    g.popups.clear();
+    g.update(&mut ctx, &input(Event::Key(Key::Tab)), 0);
+    assert!(matches!(g.popups.front(), Some(Popup::Choice { menu: Some(Menu::Extras(0)), .. })));
+    g.popups.clear();
+    g.update(&mut ctx, &input(Event::Left(320, 30)), 0);
+    assert_eq!(g.room, Some(Room::Optionen));
+    g.room = None;
+    g.open(&assets, Menu::Save);
+    assert!(matches!(g.popups.front(), Some(Popup::Choice { menu: Some(Menu::Save), .. })));
+}

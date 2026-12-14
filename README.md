@@ -66,7 +66,7 @@ OpenMittelland adds optional features the original does not have. All are off by
 | | Handelnde Konkurrenz | | computer players with a branch produce and sell |
 | | Stiftungen | | endow a building in a city where you have a branch |
 | | Wettbewerbsnamen | | names for the newspaper contest's unnamed disciplines |
-| | Netzwerkspiel | | hot seat over the local network (on this page for room; it changes no rule) |
+| | Netzwerkspiel | | hot seat over the network or the internet (on this page for room; it changes no rule) |
 
 The keys work in the Kontor (some also on the Handel map or the branch screen) and only while their option is on.
 
@@ -114,14 +114,19 @@ These change the game. A save played with them can behave differently when loade
 
 #### Network game
 
-Hot seat over a local network: several machines, one game. Turn on Extras → Hausregeln → "Netzwerkspiel"; the start menu then has the line "Netzwerkspiel". Every machine needs its own copy of the game files.
+Hot seat over a network or the internet: several machines, one game. Turn on Extras → Hausregeln → "Netzwerkspiel"; the start menu then has the line "Netzwerkspiel". Every machine needs its own copy of the game files.
 
-- **Host.** "Spiel eröffnen" opens port 16000 (another free port if it is taken) and returns to the start menu. Start or load a game as usual. A line at the bottom shows the address the others type, for example `192.168.2.10:16000`; F9 shows it again. The host's firewall must allow incoming TCP connections on that port (macOS and Windows ask on the first start; say yes). The game runs on the host only, and the host saves and loads as in a normal game.
-- **Join.** "Spiel beitreten": type the host's address, click the player numbers this machine plays (player 1 is the first player in turn order, and so on) and "Verbinden". No number means watching. A number another machine already plays is not given twice. Joining works at any time, also in the middle of a game.
-- **Playing.** Every machine shows the host's screen and hears its music and speech. The machine whose player is due has the pointer; clicks and keys from the others are dropped. A line tells whose turn it is. Players nobody claimed play at the host. A question that names a player (an election vote, a judge's vote, trial money, a duel) goes to that player's machine. In menus, in the player setup and in the year-end scenes that name nobody (the auction, battles, the plea in court) every playing machine may click, as everybody could at one keyboard.
+- **Host.** "Spiel eröffnen" opens port 16000 (another free port if it is taken) and returns to the start menu. Start or load a game as usual. Lines at the bottom show the address in the local network, for example `192.168.2.10:16000`, the join code, for example `7KQ2M-9XD4H`, and the internet address; F9 shows them again. Each hosting gets a new code; tell it to the others along with the address. The host's firewall must allow incoming TCP connections on that port (macOS and Windows ask on the first start; say yes). The game runs on the host only, and the host saves and loads as in a normal game.
+- **Over the internet.** The host asks its router by UPnP to forward the port. When the router agrees, the line reads "Internet: 84.112.7.9:16000 (UPnP)"; give that address to the others. The forwarding is removed when hosting ends and runs out by itself after 15 minutes if the program crashes. When the line says "no UPnP", forward TCP port 16000 (or the one shown) to the host's local address by hand in the router's settings, and give the others the router's public address. Behind carrier-grade NAT (some mobile and cable connections) neither works; use a VPN then.
+- **Join.** "Spiel beitreten": type the host's address, click the code line (or press Tab) and type the code (upper or lower case, the dash may be left out), click the player numbers this machine plays (player 1 is the first player in turn order, and so on) and "Verbinden". No number means watching. A number another machine already plays is not given twice. Joining works at any time, also in the middle of a game. A wrong code is refused; after five failed tries from one address that address is refused until the host hosts anew.
+- **Playing.** Every machine shows the host's screen and hears its music and speech. The machine whose player is due has the pointer; clicks and keys from the others are dropped. A line tells whose turn it is. Players nobody claimed play at the host. A question that names a player (an election vote, a judge's vote, trial money, a duel) goes to that player's machine. In the year-end scenes that name nobody (the auction, battles, the plea in court) every playing machine may click, as everybody could at one keyboard. The start menu, the player setup and the films outside a game belong to the host alone. A remote player cannot use the host's Spieloptionen, Extras (Tab), save, load, quit, "Neuer Spieler" or undo; his clicks on them do nothing.
 - **Leaving.** F10 leaves on a joined machine. When a machine leaves or its connection breaks, its players are played at the host until it joins again with the same numbers. F8 on the host drops the machine whose player is due (for a player who walked away).
 
-Limits: one screen for all, as in hot seat, so nobody looks at his own Kontor while another plays. The picture is sent uncompressed, which wants a local network (a film takes a few MB per second). There is no password and no encryption: anybody who reaches the port can join, and a joined player can use the host's menus (save, load, quit, Extras) while it is his turn. Use it in a network you trust; across the internet use a VPN. `--host <port>` and `--join <address> --seat <numbers>` do the same without the menu and need no Extras option.
+Security: the code is the password. Host and client turn it into a key with SPAKE2 (a password-authenticated key exchange: somebody who records the traffic cannot test codes offline) and encrypt and authenticate everything after the handshake with the Noise protocol (ChaCha20-Poly1305). Without the code nobody gets a picture or sends a click. The code has 50 bits; with five tries per address, guessing it is hopeless. A joined player is trusted with what the game shows: he sees every player's screen, as at one keyboard.
+
+Bandwidth: the picture travels as the changed parts of each frame, LZ4-compressed: about 30 KiB/s during the intro film, 15 to 200 KiB/s during the in-game films, and about 140 KiB when the whole hicolor screen changes. A home upload of 1 to 2 Mbit/s per joined machine is enough.
+
+Limits: one screen for all, as in hot seat, so nobody looks at his own Kontor while another plays. `--host <port>` and `--join <address> --code <code> --seat <numbers>` do the same without the menu and need no Extras option.
 
 Command-line options:
 
@@ -135,7 +140,7 @@ Command-line options:
 | `--mute` | no sound |
 | `--save-dir <folder>` | where saves and options are written |
 | `--host <port>` | host a network game on this TCP port |
-| `--join <address[:port]>` `--seat <n[,n]>` | join a network game as these player numbers (no `--seat`: watch) |
+| `--join <address[:port]>` `--code <code>` `--seat <n[,n]>` | join a network game with the host's join code as these player numbers (no `--seat`: watch) |
 
 ## Building
 

@@ -41,6 +41,9 @@ pub trait Screen {
     fn seats(&self) -> Option<crate::net::Seats> {
         None
     }
+    /// Ours (network game): the input of the coming update comes from another machine, whose player may not use
+    /// what belongs to the host's machine (save, load, quit, options, Extras).
+    fn set_remote(&mut self, _remote: bool) {}
 }
 
 /// Framed window tiles, `docs/re/formats.md` §7.2: 40x40 tiles `05-11` picked by window and tile

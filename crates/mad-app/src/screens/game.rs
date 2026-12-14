@@ -658,6 +658,8 @@ pub struct Game {
     scroll: ReportScroll,
     /// Save slot whose name is being typed (the text goes to `entry`).
     save_edit: Option<u8>,
+    /// Ours (network game): this update's input is another machine's (`Game::host_only`).
+    remote: bool,
     pending: Option<Pending>,
     amount: u32,
     turn_end: TurnEnd,
@@ -928,6 +930,7 @@ impl Game {
                 black_box: cfg(0x273, 0) != 0,
             },
             save_edit: None,
+            remote: false,
             pending: None,
             amount: 0,
         };

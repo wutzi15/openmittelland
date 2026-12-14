@@ -1,6 +1,7 @@
 //! Ours (Extras "Netzwerkspiel", `crate::net`): the screens of a network game. `NetHost` wraps whatever screen the
 //! host shows (menus, player setup, the game), gives it the input of the machine whose player is due and sends the
-//! picture out; `NetClient` shows that picture and sends this machine's input; `Join` asks for the address.
+//! picture out; `NetClient` shows that picture and sends this machine's input; `Join` asks for the address and the
+//! join code.
 
 use super::{Ctx, Next, Screen, Window, backdrop, menu, placeholder::Placeholder};
 use crate::{
@@ -59,7 +60,7 @@ pub fn menu(assets: &Assets) -> Box<dyn Screen> {
             let inner = menu::main_menu(ctx);
             Next::Go(host(ctx, PORT, inner))
         }
-        Some(_) => Next::Go(Box::new(Join::new(String::new(), 0b10))),
+        Some(_) => Next::Go(Box::new(Join::new(String::new(), String::new(), 0b10))),
         None => Next::Go(menu::main_menu(ctx)),
     }))
 }
@@ -67,7 +68,8 @@ pub fn menu(assets: &Assets) -> Box<dyn Screen> {
 /// Starts hosting on `port` around `inner` (the start menu, or whatever `--host` starts with).
 pub fn host(ctx: &mut Ctx, port: u16, inner: Box<dyn Screen>) -> Box<dyn Screen> {
     match Host::start(port) {
-        Ok(h) => {
+        Ok(mut h) => {
+            h.open_router();
             let (tx, sounds) = std::sync::mpsc::channel();
             ctx.audio.tap = Some(tx);
             let mut s = NetHost::new(inner, h, sounds, ctx.assets);
@@ -96,11 +98,20 @@ impl NetHost {
         Self { inner, host, sounds, frame: Frame::new(assets.palette), since: 0, note: (String::new(), 0), last: (Ctl::Local, String::new()) }
     }
 
+    /// The addresses to join at, the join code and who is connected.
     fn hello(&mut self, assets: &Assets) {
         let h = &self.host;
         let at = format!("{}:{}", crate::net::local_ip().unwrap_or_else(|| "?".into()), h.port);
         let p = assets.prefs.borrow();
-        self.note = (format!("{} {at}\n{} {}. F8 {}.", p.tr("Netzwerkspiel unter", "Network game at"), h.clients(), p.tr("verbunden", "connected"), p.tr("trennt den Spieler am Zug", "drops the player in turn")), 2 * NOTE_MS);
+        let internet = match &h.external {
+            None => p.tr("Internet: Router wird gefragt (UPnP) ...", "Internet: asking the router (UPnP) ...").to_string(),
+            Some(Ok(a)) => format!("Internet: {a} (UPnP)"),
+            Some(Err(_)) => format!("{} {}", p.tr("Internet: kein UPnP, im Router TCP-Port weiterleiten:", "Internet: no UPnP, forward TCP port on the router:"), h.port),
+        };
+        self.note = (
+            format!("{} {at}   Code: {}\n{internet}\n{} {}. F8 {}.", p.tr("Netzwerkspiel unter", "Network game at"), h.code, h.clients(), p.tr("verbunden", "connected"), p.tr("trennt den Spieler am Zug", "drops the player in turn")),
+            3 * NOTE_MS,
+        );
     }
 }
 
@@ -121,8 +132,13 @@ impl Screen for NetHost {
         let routed = h.route(input, seats.as_ref(), dt);
         let p = ctx.assets.prefs.borrow();
         self.note.1 = self.note.1.saturating_sub(dt);
+        let mut router = false;
         for n in h.notes.drain(..) {
             let text = match n {
+                Note::Router => {
+                    router = true;
+                    continue;
+                }
                 Note::Joined(a, 0) => format!("{a} {}", p.tr("schaut zu", "is watching")),
                 Note::Joined(a, s) => format!("{a} {} {}", p.tr("spielt Spieler", "plays player"), numbers(s)),
                 Note::Left(a, 0) => format!("{a} {}", p.tr("ist gegangen", "has left")),
@@ -143,6 +159,10 @@ impl Screen for NetHost {
             self.last = now;
         }
         drop(p);
+        if router {
+            self.hello(ctx.assets);
+        }
+        self.inner.set_remote(self.host.remote);
         match self.inner.update(ctx, &routed, dt) {
             Next::Go(s) => self.inner = s,
             Next::Stay => {}
@@ -177,38 +197,42 @@ impl Screen for NetHost {
     }
 }
 
-/// The address and player numbers to join with.
+/// The address, join code and player numbers to join with.
 pub struct Join {
-    typed: Vec<u8>,
+    /// The address and the code as typed.
+    typed: [Vec<u8>; 2],
+    /// The field that takes the keys (0 address, 1 code; Tab or a click switches).
+    field: usize,
     /// Bit k = player k + 1.
     seats: u8,
     err: Option<String>,
 }
 
 impl Join {
-    pub fn new(addr: String, seats: u8) -> Self {
-        Self { typed: addr.into_bytes(), seats, err: None }
+    pub fn new(addr: String, code: String, seats: u8) -> Self {
+        Self { typed: [addr.into_bytes(), code.into_bytes()], field: 0, seats, err: None }
     }
 
-    /// Items: 0 the address, 1..=6 the player numbers, 7 connect.
+    /// Items: 0 the address, 1 the code, 2..=7 the player numbers, 8 connect.
     fn window(&self, assets: &Assets, hover: Option<usize>) -> Window {
         let p = assets.prefs.borrow();
-        let mut text = cp(&format!("$Z$C^ {} _$Z$C%m$N{}  %m %m %m %m %m %m$N$Z%m", p.tr("Spiel beitreten", "Join a game"), p.tr("als Spieler", "as player")));
+        let mut text = cp(&format!("$Z$C^ {} _$Z$C%m$N%m$N{}  %m %m %m %m %m %m$N$Z%m", p.tr("Spiel beitreten", "Join a game"), p.tr("als Spieler", "as player")));
         if let Some(e) = &self.err {
             text.extend(b"$N$Z");
             text.extend(esc(e));
         }
-        let mut items = vec![esc(&format!("{}: {}", p.tr("Adresse", "Address"), String::from_utf8_lossy(&self.typed)))];
+        let field = |de, en, k: usize| esc(&format!("{}: {}", p.tr(de, en), String::from_utf8_lossy(&self.typed[k])));
+        let mut items = vec![field("Adresse", "Address", 0), field("Code", "Code", 1)];
         items.extend((1..=6u8).map(|n| vec![b'0' + n]));
         items.push(cp(p.tr("Verbinden", "Connect")));
-        let lit: Vec<usize> = (1..=6).filter(|k| self.seats >> (k - 1) & 1 != 0).chain(hover).collect();
+        let lit: Vec<usize> = (2..=7).filter(|k| self.seats >> (k - 2) & 1 != 0).chain(hover).collect();
         Window::new(assets, BOX, &text, &items.iter().map(Vec::as_slice).collect::<Vec<_>>(), &[], &lit)
     }
 
     fn connect(&mut self, assets: &Assets) -> Next {
-        let addr = String::from_utf8_lossy(&self.typed).into_owned();
-        match Client::connect(&addr, self.seats) {
-            Ok(c) => Next::Go(Box::new(NetClient::new(c, addr, assets))),
+        let [addr, code] = self.typed.each_ref().map(|t| String::from_utf8_lossy(t).into_owned());
+        match Client::connect(&addr, self.seats, &code) {
+            Ok(c) => Next::Go(Box::new(NetClient::new(c, addr, code, assets))),
             Err(e) => {
                 self.err = Some(e);
                 Next::Stay
@@ -222,13 +246,15 @@ impl Screen for Join {
         for e in &input.events {
             match *e {
                 Event::Left(x, y) => match self.window(ctx.assets, None).item_at((x, y)) {
-                    Some(k @ 1..=6) => self.seats ^= 1 << (k - 1),
-                    Some(7) => return self.connect(ctx.assets),
+                    Some(k @ 0..=1) => self.field = k,
+                    Some(k @ 2..=7) => self.seats ^= 1 << (k - 2),
+                    Some(8) => return self.connect(ctx.assets),
                     _ => {}
                 },
+                Event::Key(Key::Tab) => self.field ^= 1,
                 Event::Key(Key::Enter) => return self.connect(ctx.assets),
-                Event::Key(Key::Char(c)) if (c.is_ascii_alphanumeric() || b".:-".contains(&c)) && self.typed.len() < 40 => self.typed.push(c),
-                Event::Key(Key::Backspace) => _ = self.typed.pop(),
+                Event::Key(Key::Char(c)) if (c.is_ascii_alphanumeric() || b".:-".contains(&c)) && self.typed[self.field].len() < 40 => self.typed[self.field].push(c),
+                Event::Key(Key::Backspace) => _ = self.typed[self.field].pop(),
                 Event::Right(..) | Event::Key(Key::Escape) => return Next::Go(menu(ctx.assets)),
                 _ => {}
             }
@@ -241,7 +267,7 @@ impl Screen for Join {
         let hover = self.window(assets, None).item_at(mouse);
         let w = self.window(assets, hover);
         w.draw(frame, assets);
-        let it = w.item_rect(0);
+        let it = w.item_rect(self.field);
         text::draw_caret(frame, &assets.font, it.x + it.w, it.y);
         Some(Cursor::Arrow)
     }
@@ -250,6 +276,8 @@ impl Screen for Join {
 pub struct NetClient {
     c: Client,
     addr: String,
+    /// The join code, for the join screen when the connection ends.
+    code: String,
     note: (String, u32),
     /// (may act, whose turn) when the note last told.
     last: (bool, String),
@@ -258,11 +286,11 @@ pub struct NetClient {
 }
 
 impl NetClient {
-    pub fn new(c: Client, addr: String, assets: &Assets) -> Self {
+    pub fn new(c: Client, addr: String, code: String, assets: &Assets) -> Self {
         let p = assets.prefs.borrow();
         let who = if c.seats == 0 { p.tr("Zuschauer", "watching").to_string() } else { format!("{} {}", p.tr("Spieler", "player"), numbers(c.seats)) };
         let note = (format!("{} {addr}: {who}  (F10 {})", p.tr("Verbunden mit", "Connected to"), p.tr("trennt", "leaves")), NOTE_MS);
-        Self { c, addr, note, last: (false, String::new()), nearest: RefCell::new(vec![]) }
+        Self { c, addr, code, note, last: (false, String::new()), nearest: RefCell::new(vec![]) }
     }
 }
 
@@ -281,7 +309,7 @@ impl Screen for NetClient {
         }
         let p = ctx.assets.prefs.borrow();
         if self.c.lost {
-            let mut j = Join::new(self.addr.clone(), self.c.seats);
+            let mut j = Join::new(self.addr.clone(), self.code.clone(), self.c.seats);
             j.err = Some(p.tr("Die Verbindung ist beendet.", "The connection has ended.").to_string());
             return Next::Go(Box::new(j));
         }
@@ -352,7 +380,7 @@ mod tests {
         let mut frame = Frame::new(assets.palette);
         menu(&assets).draw(&mut frame, &assets, (300, 215));
         shot(&frame, "net_menu");
-        let mut join = Join::new("192.168.2.10:16000".into(), 0b10);
+        let mut join = Join::new("192.168.2.10:16000".into(), "7KQ2M-9XD4H".into(), 0b10);
         join.err = Some("Connection refused (os error 61)".into());
         join.draw(&mut frame, &assets, (300, 300));
         shot(&frame, "net_join");
@@ -369,15 +397,16 @@ mod tests {
             assert!(matches!(h.update(&mut ctx, input, 10), Next::Stay));
             h.draw(frame, &assets, input.mouse)
         };
+        let code = h.host.code.clone();
         let client = std::thread::scope(|sc| {
-            let c = sc.spawn(|| Client::connect(&at, 0b10).unwrap());
+            let c = sc.spawn(|| Client::connect(&at, 0b10, &code).unwrap());
             while !c.is_finished() {
                 tick(&mut h, &Input::default(), &mut frame);
                 std::thread::sleep(Duration::from_millis(2));
             }
             c.join().unwrap()
         });
-        let mut c = NetClient::new(client, at.clone(), &assets);
+        let mut c = NetClient::new(client, at.clone(), String::new(), &assets);
         let mut audio2 = crate::audio::Audio::new(false);
         let mut ctx2 = Ctx { assets: &assets, audio: &mut audio2, music_dir: None };
         // ticks both until the client shows what the game draws; returns the client's picture

@@ -97,6 +97,9 @@ impl Game {
 
     pub(super) fn open(&mut self, assets: &Assets, m: Menu) {
         let Some(h) = self.me() else { return };
+        if self.host_only(&Action::Open(m)) {
+            return;
+        }
         let form = match m {
             Menu::Expand(..) | Menu::Improve(..) | Menu::Recruit(..) | Menu::Manoeuvre(..) | Menu::Toll(..) | Menu::CastleInfo(..) | Menu::CastleSell(..) | Menu::Orders(..) => {
                 self.open_castle(assets, m, h);

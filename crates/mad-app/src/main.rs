@@ -1,6 +1,6 @@
 //! Mittelland AD shell. Usage:
 //!   mad-app [--data DIR] [--config CONFIG.DAT] [--saves DIR] [--save-dir DIR] [--music DIR] [--soundfont FILE.sf2] [--start intro|menu|missions|players] [--mute] [--mode 2|3] [--sample NNv]
-//!   mad-app ... --host PORT | --join ADDR[:PORT] [--seat N[,N]]   (ours: network game, see `net.rs`)
+//!   mad-app ... --host PORT | --join ADDR[:PORT] --code CODE [--seat N[,N]]   (ours: network game, see `net.rs`)
 //!   mad-app ... --screenshot out.png|out.ppm [--frames N] [--mouse X,Y] [--click X,Y@TICK]... [--right X,Y@TICK]... [--type TEXT@TICK]...
 //! `--data` (or `MAD_DATA`) is the original `MITTELL` directory. With `--screenshot`, runs N fixed
 //! ticks headless (no window, no sound), then writes the 640x480 framebuffer.
@@ -56,6 +56,7 @@ struct Args {
     /// Ours (network game): host on this port, or join this address as these player numbers (bit k = player k + 1).
     host: Option<u16>,
     join: Option<String>,
+    code: String,
     seats: u8,
 }
 
@@ -77,6 +78,7 @@ fn parse_args() -> Result<Args, String> {
         clicks: vec![],
         host: None,
         join: None,
+        code: String::new(),
         seats: 0,
     };
     let xy = |s: &str| -> Result<(i32, i32), String> {
@@ -100,6 +102,7 @@ fn parse_args() -> Result<Args, String> {
             "--screenshot" => a.screenshot = Some(v()?),
             "--host" => a.host = Some(v()?.parse().map_err(|_| "bad --host port")?),
             "--join" => a.join = Some(v()?),
+            "--code" => a.code = v()?,
             "--seat" => {
                 for n in v()?.split(',') {
                     a.seats |= 1 << (n.parse::<u8>().ok().filter(|n| (1..=6).contains(n)).ok_or("--seat takes player numbers 1..6")? - 1);
@@ -373,8 +376,8 @@ fn main() {
     }
     let mut ctx = Ctx { assets: &assets, audio: &mut audio, music_dir: args.music.clone() };
     let screen = match (&args.join, args.host) {
-        (Some(addr), _) => match net::Client::connect(addr, args.seats) {
-            Ok(c) => Box::new(screens::net::NetClient::new(c, addr.clone(), &assets)) as Box<dyn Screen>,
+        (Some(addr), _) => match net::Client::connect(addr, args.seats, &args.code) {
+            Ok(c) => Box::new(screens::net::NetClient::new(c, addr.clone(), args.code.clone(), &assets)) as Box<dyn Screen>,
             Err(e) => setup::fatal(&format!("--join {addr}: {e}"), 1),
         },
         (None, Some(port)) => {

@@ -208,6 +208,9 @@ impl Game {
             }
             return Next::Stay;
         }
+        if self.host_only(&a) {
+            return Next::Stay;
+        }
         match a {
             Action::Close | Action::Nothing | Action::SkipLot => {}
             Action::EndTurn => {

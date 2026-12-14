@@ -1,4 +1,4 @@
-//! Ours (Extras "Netzwerkspiel"): the hot-seat game over a LAN. Not in the original; nothing of it is saved.
+//! Ours (Extras "Netzwerkspiel"): the hot-seat game over a network. Not in the original; nothing of it is saved.
 //!
 //! One machine, the host, runs the game exactly as in hot-seat play. The others are terminals: the host sends them
 //! its picture (changed row spans of the 640x480 frame) and sounds, they send mouse and keys. The host feeds its
@@ -6,11 +6,26 @@
 //! there is one simulation and nothing to keep in step. A seat nobody claimed, or whose machine left, is played at
 //! the host.
 //!
-//! Wire: TCP, every message `u32 length, u8 tag, body` (little endian). Client to host: `HELLO` (magic, protocol
-//! number, claimed player numbers, version), `INPUT` (pointer, button held, events; an empty one every second as a
-//! heartbeat). Host to client: `HELLO` (accepted or refused with a text, granted player numbers), `FRAME`, `STATUS`
-//! (may this machine act, pointer shape, the acting player's pointer and name; also the heartbeat), `SONG`, `WAV`.
-//! No encryption and no password: for a network you trust.
+//! Only the host's own player uses the host's menus: outside a game (start menu, player setup, films) only the host's
+//! input counts, and in the game the screen drops a remote player's save, load, quit, options and Extras
+//! (`Screen::set_remote`).
+//!
+//! Wire: TCP, every message little endian. The handshake runs in plain frames `u32 length, u8 tag, body`:
+//! 1. client `HELLO` (magic, protocol number, SPAKE2 message of the join code); the host refuses another protocol
+//!    or an address with too many failed tries with a plain `HELLO` (ok 0, text), or answers `KEY` (its SPAKE2
+//!    message). Both now hold a 32-byte key that matches only if both used the same code; SPAKE2 lets nobody who
+//!    watches the exchange test codes offline, so the short code is safe against all but online guessing, which
+//!    the per-address limit stops.
+//! 2. client `NOISE` (Noise NNpsk0 first message with that key as PSK; payload: claimed player numbers, version),
+//!    host `NOISE` (second message), or a plain `HELLO` refusal when the first message does not decrypt: wrong code.
+//!
+//! From then on every message travels sealed (`Sealed`: ChaCha20-Poly1305 records under the Noise transport keys),
+//! as `u32 length, u8 tag, body` split into records of at most 64 KiB. Client to host: `INPUT` (pointer, button
+//! held, events; an empty one every second as a heartbeat). Host to client: `HELLO` (accepted or refused with a
+//! text, granted player numbers), `FRAME` (LZ4-compressed changed row spans), `STATUS` (may this machine act,
+//! pointer shape, the acting player's pointer and name; also the heartbeat), `SONG`, `WAV`.
+//!
+//! Over the internet the host's router must forward the port: `Host::open_router` asks it by UPnP IGD.
 
 use crate::{
     audio::Sound,
@@ -18,11 +33,14 @@ use crate::{
     input::{Cursor, Event, Input, Key},
 };
 use mad_assets::palette::Palette;
+use snow::StatelessTransportState;
+use spake2::{Ed25519Group, Identity, Password, Spake2};
 use std::{
+    collections::HashMap,
     io::{self, Read, Write},
-    net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
+    net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Receiver, Sender},
     },
@@ -34,7 +52,7 @@ use std::{
 pub const PORT: u16 = 16000;
 const MAGIC: &[u8; 4] = b"OMNW";
 /// Bumped with every change of the messages; host and client must agree.
-const PROTO: u16 = 1;
+const PROTO: u16 = 2;
 const MAX_CLIENTS: usize = 8;
 /// Largest message taken from a client, and from the host (a speech sample, a full hicolor frame).
 const MAX_IN: usize = 4096;
@@ -49,6 +67,24 @@ const T_INPUT: u8 = 2;
 const T_STATUS: u8 = 3;
 const T_SONG: u8 = 4;
 const T_WAV: u8 = 5;
+const T_KEY: u8 = 6;
+const T_NOISE: u8 = 7;
+
+const NOISE: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
+const SPAKE_ID: &[u8] = b"OpenMittelland network game";
+/// Join code: Crockford base32 (no I, L, O, U), 10 characters = 50 bits.
+const CODE_CHARS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const CODE_LEN: usize = 10;
+/// Handshakes an address may start without completing one (wrong codes, aborted tries) before it is refused.
+const MAX_TRIES: u32 = 5;
+/// Largest Noise message, and the plaintext of one sealed record (the AEAD tag takes 16 bytes).
+const NOISE_MAX: usize = 65535;
+const RECORD: usize = NOISE_MAX - 16;
+/// Largest uncompressed `FRAME` body: flags, palette, and every row whole in hicolor.
+const MAX_FRAME: usize = 1 + 768 + H * (6 + 2 * W);
+/// UPnP lease (s) and how often it is renewed while hosting: a crashed host's mapping ends by itself.
+const LEASE_S: u32 = 900;
+const RENEW: Duration = Duration::from_secs(300);
 
 /// A game is being hosted in this process (the start menu hides its network entry meanwhile).
 pub static HOSTING: AtomicBool = AtomicBool::new(false);
@@ -75,6 +111,104 @@ fn read_msg(s: &mut impl Read, max: usize) -> io::Result<Vec<u8>> {
     let mut body = vec![0; n];
     s.read_exact(&mut body)?;
     Ok(body)
+}
+
+/// A fresh join code from the system's random source, shown as two groups of five ("7KQ2M-9XD4H").
+pub fn new_code() -> String {
+    let mut b = [0u8; CODE_LEN];
+    getrandom::fill(&mut b).expect("the system random source");
+    let s: String = b.iter().map(|&v| CODE_CHARS[v as usize & 31] as char).collect();
+    format!("{}-{}", &s[..5], &s[5..])
+}
+
+/// A typed code as the key exchange uses it: upper case, separators dropped, and the look-alikes read as Crockford
+/// base32 reads them (O as 0, I and L as 1).
+pub fn normalize_code(s: &str) -> String {
+    s.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            c => c,
+        })
+        .collect()
+}
+
+fn crypto(e: impl std::fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, e.to_string())
+}
+
+/// One direction of an encrypted connection: the socket, the Noise transport keys and this direction's record
+/// counter (the nonce; a record replayed, dropped or reordered fails to decrypt). A message is `u32 length, body`
+/// cut into records of `u16 length, ciphertext`.
+struct Sealed {
+    sock: TcpStream,
+    noise: Arc<StatelessTransportState>,
+    nonce: u64,
+}
+
+impl Sealed {
+    fn send(&mut self, body: &[u8]) -> io::Result<()> {
+        let plain = [&(body.len() as u32).to_le_bytes()[..], body].concat();
+        let mut out = Vec::with_capacity(plain.len() + plain.len() / RECORD * 18 + 18);
+        let mut ct = vec![0; NOISE_MAX];
+        for c in plain.chunks(RECORD) {
+            let n = self.noise.write_message(self.nonce, c, &mut ct).map_err(crypto)?;
+            self.nonce += 1;
+            out.extend_from_slice(&(n as u16).to_le_bytes());
+            out.extend_from_slice(&ct[..n]);
+        }
+        // one write per message (the sockets run without Nagle)
+        self.sock.write_all(&out)
+    }
+
+    fn record(&mut self) -> io::Result<Vec<u8>> {
+        let mut n = [0; 2];
+        self.sock.read_exact(&mut n)?;
+        let mut ct = vec![0; u16::from_le_bytes(n) as usize];
+        self.sock.read_exact(&mut ct)?;
+        let mut plain = vec![0; ct.len()];
+        let k = self.noise.read_message(self.nonce, &ct, &mut plain).map_err(crypto)?;
+        self.nonce += 1;
+        plain.truncate(k);
+        Ok(plain)
+    }
+
+    fn recv(&mut self, max: usize) -> io::Result<Vec<u8>> {
+        let mut body = self.record()?;
+        let n = match body.get(..4) {
+            Some(b) => u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize,
+            None => return Err(bad("record")),
+        };
+        if n == 0 || n > max {
+            return Err(bad("message length"));
+        }
+        body.drain(..4);
+        while body.len() < n {
+            body.extend(self.record()?);
+        }
+        if body.len() != n {
+            return Err(bad("message length"));
+        }
+        Ok(body)
+    }
+}
+
+/// Both directions of a finished Noise handshake on `sock`: (sending, receiving).
+fn seal(sock: &TcpStream, hs: snow::HandshakeState) -> io::Result<(Sealed, Sealed)> {
+    let noise = Arc::new(hs.into_stateless_transport_mode().map_err(crypto)?);
+    Ok((Sealed { sock: sock.try_clone()?, noise: noise.clone(), nonce: 0 }, Sealed { sock: sock.try_clone()?, noise, nonce: 0 }))
+}
+
+/// The Noise state for the key both sides got from SPAKE2.
+fn noise(key: &[u8], initiator: bool) -> Result<snow::HandshakeState, snow::Error> {
+    let key: &[u8; 32] = key.try_into().map_err(|_| snow::Error::Input)?;
+    let b = snow::Builder::new(NOISE.parse()?).psk(0, key)?;
+    if initiator { b.build_initiator() } else { b.build_responder() }
+}
+
+fn spake(code: &str) -> (Spake2<Ed25519Group>, Vec<u8>) {
+    Spake2::<Ed25519Group>::start_symmetric(&Password::new(normalize_code(code)), &Identity::new(SPAKE_ID))
 }
 
 /// Bounds-checked reader over a message body.
@@ -122,13 +256,12 @@ impl Shot {
     }
 }
 
-/// `FRAME`: flags (1 hicolor, 2 palette follows), then per changed row `y, x0, n` (u16 each) and `n` pixels (one byte
-/// each, two in hicolor). Without `prev` (or on a mode change) every row is sent whole.
-// ponytail: changed row spans, uncompressed; fine on a LAN (a film is a few MB/s). Add RLE or a codec for slow links.
-fn encode_frame(prev: Option<&Shot>, cur: &Shot) -> Vec<u8> {
+/// The `FRAME` spans: flags (1 hicolor, 2 palette follows), then per changed row `y, x0, n` (u16 each) and `n` pixels
+/// (one byte each, two in hicolor). Without `prev` (or on a mode change) every row is sent whole.
+fn frame_spans(prev: Option<&Shot>, cur: &Shot) -> Vec<u8> {
     let prev = prev.filter(|p| p.hicolor == cur.hicolor);
     let palette = prev.is_none_or(|p| p.palette != cur.palette);
-    let mut out = vec![T_FRAME, cur.hicolor as u8 | (palette as u8) << 1];
+    let mut out = vec![cur.hicolor as u8 | (palette as u8) << 1];
     if palette {
         out.extend(cur.palette.iter().flatten());
     }
@@ -155,9 +288,23 @@ fn encode_frame(prev: Option<&Shot>, cur: &Shot) -> Vec<u8> {
     out
 }
 
+/// A `FRAME` message: the tag, the spans' length (u32) and the spans as an LZ4 block.
+fn encode_frame(prev: Option<&Shot>, cur: &Shot) -> Vec<u8> {
+    let spans = frame_spans(prev, cur);
+    [&[T_FRAME][..], &(spans.len() as u32).to_le_bytes(), &lz4_flex::compress(&spans)].concat()
+}
+
 /// Applies a `FRAME` body (after the tag); `None` on a malformed one.
 fn apply_frame(shot: &mut Shot, body: &[u8]) -> Option<()> {
     let mut r = Rd(body);
+    let n = r.take(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).filter(|&n| n <= MAX_FRAME)?;
+    let mut spans = vec![0; n];
+    (lz4_flex::decompress_into(r.0, &mut spans).ok()? == n).then_some(())?;
+    apply_spans(shot, &spans)
+}
+
+fn apply_spans(shot: &mut Shot, spans: &[u8]) -> Option<()> {
+    let mut r = Rd(spans);
     let flags = r.u8()?;
     shot.hicolor = flags & 1 != 0;
     if flags & 2 != 0 {
@@ -282,10 +429,13 @@ pub enum Note {
     /// Address, granted player numbers (bit k = player k + 1).
     Joined(String, u8),
     Left(String, u8),
+    /// The router answered (`Host::external` holds what it said).
+    Router,
 }
 
 enum In {
-    Join(u8, TcpStream),
+    /// A finished handshake: claimed player numbers, the sending half, the socket.
+    Join(u8, Sealed, TcpStream),
     Input(Vec<u8>),
     Gone,
 }
@@ -312,6 +462,15 @@ struct Peer {
 
 pub struct Host {
     pub port: u16,
+    /// The join code the others type, as shown.
+    pub code: String,
+    /// The address the internet reaches this game at (`Ok`, port forwarded by UPnP) or why the router could not be
+    /// asked; `None` while it is asked or when nobody asked (`open_router`).
+    pub external: Option<Result<String, String>>,
+    router: Option<Receiver<Result<String, String>>>,
+    upnp: Option<thread::JoinHandle<()>>,
+    /// The input `route` returned last came (also) from another machine.
+    pub remote: bool,
     rx: Receiver<(u32, In)>,
     stop: Arc<AtomicBool>,
     peers: Vec<Peer>,
@@ -333,29 +492,42 @@ pub struct Host {
 }
 
 impl Host {
-    /// Listens on `port`, or on any free port when it is taken.
+    /// Listens on `port`, or on any free port when it is taken, with a fresh join code.
     pub fn start(port: u16) -> io::Result<Self> {
         let l = TcpListener::bind(("0.0.0.0", port)).or_else(|_| TcpListener::bind(("0.0.0.0", 0)))?;
         l.set_nonblocking(true)?;
         let port = l.local_addr()?.port();
+        let code = new_code();
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
+        let key = code.clone();
         thread::spawn(move || {
             let mut id = 0;
+            // unfinished handshakes per address (failed ones stay counted)
+            let tries = Arc::new(Mutex::new(HashMap::new()));
             while !stopped.load(Ordering::Relaxed) {
                 match l.accept() {
                     Ok((s, _)) => {
                         id += 1;
-                        let tx = tx.clone();
-                        thread::spawn(move || serve(id, s, tx));
+                        let (tx, key, tries) = (tx.clone(), key.clone(), tries.clone());
+                        thread::spawn(move || serve(id, s, tx, &key, &tries));
                     }
                     Err(_) => thread::sleep(Duration::from_millis(50)),
                 }
             }
         });
         HOSTING.store(true, Ordering::Relaxed);
-        Ok(Self { port, rx, stop, peers: vec![], table: vec![], shot: Arc::new(Shot::blank()), generation: 0, cursor: None, ctl: Ctl::Local, mouse: (0, 0), local_mouse: (0, 0), turn: String::new(), notes: vec![], song: None, beat: 0 })
+        Ok(Self { port, code, external: None, router: None, upnp: None, remote: false, rx, stop, peers: vec![], table: vec![], shot: Arc::new(Shot::blank()), generation: 0, cursor: None, ctl: Ctl::Local, mouse: (0, 0), local_mouse: (0, 0), turn: String::new(), notes: vec![], song: None, beat: 0 })
+    }
+
+    /// Asks the router by UPnP IGD to forward the port to this machine, on a thread; the answer comes as
+    /// `Note::Router`. The mapping has a lease, renewed while this host lives and removed when it stops.
+    pub fn open_router(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        self.router = Some(rx);
+        let (port, stop) = (self.port, self.stop.clone());
+        self.upnp = Some(thread::spawn(move || upnp(port, &stop, &tx)));
     }
 
     pub fn clients(&self) -> usize {
@@ -367,17 +539,14 @@ impl Host {
         self.table.iter().position(|&s| s == slot).map(|k| k + 1)
     }
 
-    fn join(&mut self, id: u32, want: u8, mut sock: TcpStream) {
-        let refuse = |sock: &mut TcpStream, why: &str| {
-            let mut m = vec![T_HELLO, 0, 0];
-            put_text(&mut m, why);
-            let _ = write_msg(sock, &m);
-            let _ = sock.shutdown(Shutdown::Both);
-        };
+    fn join(&mut self, id: u32, want: u8, mut out: Sealed, sock: TcpStream) {
         if self.peers.len() >= MAX_CLIENTS {
-            return refuse(&mut sock, "Das Spiel ist voll. / The game is full.");
+            let mut m = vec![T_HELLO, 0, 0];
+            put_text(&mut m, "Das Spiel ist voll. / The game is full.");
+            let _ = out.send(&m);
+            let _ = sock.shutdown(Shutdown::Both);
+            return;
         }
-        let Ok(out) = sock.try_clone() else { return refuse(&mut sock, "socket") };
         // a number somebody else plays already is not given twice: this machine watches then
         let seats = want & 0x3F & !self.peers.iter().fold(0, |m, p| m | p.seats);
         let mut m = vec![T_HELLO, 1, seats];
@@ -396,13 +565,17 @@ impl Host {
     }
 
     /// One tick: takes what the clients sent, decides whose input counts for `seats` (what the game screen waits
-    /// for; `None` outside a game: every playing machine's) and returns that input for the game.
+    /// for; `None` outside a game: the host's only) and returns that input for the game.
     pub fn route(&mut self, local: &Input, seats: Option<&Seats>, dt: u32) -> Input {
+        if let Some(r) = self.router.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.external = Some(r);
+            self.notes.push(Note::Router);
+        }
         let mut moved = None;
         while let Ok((id, m)) = self.rx.try_recv() {
             let at = self.peers.iter().position(|p| p.id == id);
             match (m, at) {
-                (In::Join(want, sock), _) => self.join(id, want, sock),
+                (In::Join(want, out, sock), _) => self.join(id, want, out, sock),
                 (In::Input(body), Some(i)) => match decode_input(&body) {
                     Some((mouse, held, events)) => {
                         let watching = self.peers[i].seats == 0;
@@ -443,12 +616,15 @@ impl Host {
             (Some(_), Some(k)) => self.peers.iter().find(|p| p.seats >> (k - 1) & 1 != 0).map_or(Ctl::Local, |p| Ctl::Peer(p.id)),
             // a turn of somebody without a number (should not happen) is played at the host
             (Some(_), None) if turn.is_some() => Ctl::Local,
-            _ => Ctl::All,
+            (Some(_), None) => Ctl::All,
+            // outside a game (start menu, player setup, films) the host's machine alone acts
+            (None, _) => Ctl::Local,
         };
         self.turn = seats.and_then(|s| s.humans.iter().find(|h| Some(h.0) == turn)).map(|h| h.1.clone()).unwrap_or_default();
         for p in &mut self.peers {
             p.input.tick_repeat(dt);
         }
+        self.remote = matches!(self.ctl, Ctl::Peer(_));
         let out = match self.ctl {
             Ctl::Local => Input { mouse: local.mouse, events: local.events.clone(), repeat: local.repeat, held: local.held },
             Ctl::Peer(id) => {
@@ -459,6 +635,7 @@ impl Host {
             Ctl::All => {
                 let mut events = local.events.clone();
                 events.extend(self.peers.iter_mut().filter(|p| p.seats != 0).flat_map(|p| std::mem::take(&mut p.input.events)));
+                self.remote = events.len() > local.events.len();
                 Input { mouse: moved.unwrap_or(self.mouse), events, repeat: local.repeat, held: local.held }
             }
         };
@@ -536,28 +713,62 @@ impl Drop for Host {
         for p in &self.peers {
             let _ = p.sock.shutdown(Shutdown::Both);
         }
+        // a moment for the router thread to remove the mapping when the program ends with the host
+        if let Some(h) = self.upnp.take() {
+            let t0 = std::time::Instant::now();
+            while !h.is_finished() && t0.elapsed() < Duration::from_secs(2) {
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
     }
 }
 
-/// One connection's reader: the handshake, then its messages until it ends.
-fn serve(id: u32, mut s: TcpStream, tx: Sender<(u32, In)>) {
+/// A plain `HELLO` refusal, sent before any key is agreed.
+fn refuse(s: &mut TcpStream, why: &str) {
+    let mut m = vec![T_HELLO, 0, 0];
+    put_text(&mut m, why);
+    let _ = write_msg(s, &m);
+}
+
+/// The text of a plain `HELLO` refusal, or what to say about an answer that is none.
+fn refusal(w: &[u8]) -> String {
+    let mut r = Rd(w);
+    match (r.u8(), r.u8(), r.u8(), r.text()) {
+        (Some(T_HELLO), Some(0), Some(_), Some(text)) => text,
+        _ => "not an OpenMittelland host".into(),
+    }
+}
+
+/// One connection's reader: the handshake, then its messages until it ends. Every address may have `MAX_TRIES`
+/// handshakes unfinished or failed; a wrong code is refused before anything of the game is sent.
+fn serve(id: u32, mut s: TcpStream, tx: Sender<(u32, In)>, code: &str, tries: &Mutex<HashMap<IpAddr, u32>>) {
     let setup = s.set_nonblocking(false).and(s.set_nodelay(true)).and(s.set_read_timeout(Some(READ_TIMEOUT))).and(s.set_write_timeout(Some(WRITE_TIMEOUT)));
     let hello = setup.and_then(|_| read_msg(&mut s, MAX_IN)).ok().and_then(|b| {
         let mut r = Rd(&b);
-        (r.u8()? == T_HELLO && r.take(4)? == MAGIC && r.u16()? == PROTO).then(|| r.u8()).flatten()
+        (r.u8()? == T_HELLO && r.take(4)? == MAGIC && r.u16()? == PROTO).then(|| r.0.to_vec())
     });
-    let Some(want) = hello else {
-        let mut m = vec![T_HELLO, 0, 0];
-        put_text(&mut m, &format!("Andere Version / other version (host: OpenMittelland {}, protocol {PROTO})", env!("CARGO_PKG_VERSION")));
-        let _ = write_msg(&mut s, &m);
-        return;
+    let Some(theirs) = hello else {
+        return refuse(&mut s, &format!("Andere Version / other version (host: OpenMittelland {}, protocol {PROTO})", env!("CARGO_PKG_VERSION")));
     };
+    let Ok(ip) = s.peer_addr().map(|a| a.ip()) else { return };
+    {
+        let mut t = tries.lock().unwrap_or_else(|e| e.into_inner());
+        let n = t.entry(ip).or_insert(0);
+        if *n >= MAX_TRIES {
+            return refuse(&mut s, "Zu viele falsche Codes von dieser Adresse. / Too many wrong codes from this address.");
+        }
+        *n += 1;
+    }
+    let Some((want, (out, mut inp))) = handshake(&mut s, code, &theirs) else { return };
+    if let Some(n) = tries.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&ip) {
+        *n -= 1;
+    }
     let Ok(clone) = s.try_clone() else { return };
-    if tx.send((id, In::Join(want, clone))).is_err() {
+    if tx.send((id, In::Join(want, out, clone))).is_err() {
         return;
     }
     loop {
-        let m = match read_msg(&mut s, MAX_IN) {
+        let m = match inp.recv(MAX_IN) {
             Ok(b) if b[0] == T_INPUT => In::Input(b[1..].to_vec()),
             _ => In::Gone,
         };
@@ -569,25 +780,76 @@ fn serve(id: u32, mut s: TcpStream, tx: Sender<(u32, In)>) {
     }
 }
 
+/// The host's side of the key exchange (`theirs`: the client's SPAKE2 message) and the Noise handshake: the claimed
+/// player numbers and the sealed halves. A first Noise message that does not decrypt means another code.
+fn handshake(s: &mut TcpStream, code: &str, theirs: &[u8]) -> Option<(u8, (Sealed, Sealed))> {
+    let (sp, ours) = spake(code);
+    write_msg(s, &[&[T_KEY][..], &ours].concat()).ok()?;
+    let mut hs = noise(&sp.finish(theirs).ok()?, false).ok()?;
+    let m = read_msg(s, MAX_IN).ok()?;
+    let mut buf = vec![0; NOISE_MAX];
+    let read = match m.split_first() {
+        Some((&T_NOISE, msg)) => hs.read_message(msg, &mut buf).ok(),
+        _ => None,
+    };
+    let Some(want) = read.and_then(|n| buf[..n].first().copied()) else {
+        refuse(s, "Falscher Code. / Wrong join code.");
+        return None;
+    };
+    let n = hs.write_message(&[], &mut buf).ok()?;
+    write_msg(s, &[&[T_NOISE][..], &buf[..n]].concat()).ok()?;
+    Some((want, seal(s, hs).ok()?))
+}
+
 /// One connection's writer: messages in order; a frame is sent as the difference to the last one this client got.
-fn writer(mut s: TcpStream, rx: Receiver<Out>, queued: Arc<AtomicUsize>) {
+fn writer(mut s: Sealed, rx: Receiver<Out>, queued: Arc<AtomicUsize>) {
     let mut last: Option<Arc<Shot>> = None;
     for o in rx {
         let r = match o {
-            Out::Raw(b) => write_msg(&mut s, &b),
+            Out::Raw(b) => s.send(&b),
             Out::Shot(shot) => {
                 let b = encode_frame(last.as_deref(), &shot);
                 last = Some(shot);
-                let r = write_msg(&mut s, &b);
+                let r = s.send(&b);
                 queued.fetch_sub(1, Ordering::Relaxed);
                 r
             }
         };
         if r.is_err() {
-            let _ = s.shutdown(Shutdown::Both);
+            let _ = s.sock.shutdown(Shutdown::Both);
             return;
         }
     }
+}
+
+/// Forwards `port` on the router (UPnP IGD) to this machine while `stop` is unset, renewing the lease, then removes
+/// the mapping. Sends `tx` the address the internet reaches the game at, or why that failed (and ends).
+fn upnp(port: u16, stop: &AtomicBool, tx: &Sender<Result<String, String>>) {
+    use igd_next::{AddPortError, PortMappingProtocol::TCP};
+    let fail = |e: String| drop(tx.send(Err(e)));
+    let gw = match igd_next::search_gateway(Default::default()) {
+        Ok(g) => g,
+        Err(e) => return fail(e.to_string()),
+    };
+    let Some(local) = local_ip().and_then(|s| s.parse::<IpAddr>().ok()) else { return fail("no local address".into()) };
+    let add = |lease| gw.add_port(TCP, port, SocketAddr::new(local, port), lease, "OpenMittelland");
+    // a router that takes only permanent mappings gets one: removed when hosting stops, not after a crash
+    let lease = match add(LEASE_S) {
+        Ok(()) => LEASE_S,
+        Err(AddPortError::OnlyPermanentLeasesSupported) if add(0).is_ok() => 0,
+        Err(e) => return fail(e.to_string()),
+    };
+    let _ = tx.send(gw.get_external_ip().map(|ip| SocketAddr::new(ip, port).to_string()).map_err(|e| e.to_string()));
+    let (step, mut since) = (Duration::from_millis(100), Duration::ZERO);
+    while !stop.load(Ordering::Relaxed) {
+        thread::sleep(step);
+        since += step;
+        if lease > 0 && since >= RENEW {
+            since = Duration::ZERO;
+            let _ = add(lease);
+        }
+    }
+    let _ = gw.remove_port(TCP, port);
 }
 
 /// This machine's address in the local network, for the host's "join at" line (no packet is sent).
@@ -600,6 +862,7 @@ pub fn local_ip() -> Option<String> {
 /// A joined game: the host's picture and what this machine may do.
 pub struct Client {
     sock: TcpStream,
+    out: Sealed,
     rx: Receiver<Option<Vec<u8>>>,
     pub shot: Shot,
     /// This machine's input counts right now.
@@ -617,42 +880,50 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connects to `addr` (`host` or `host:port`) asking for the player numbers in `seats` (bit k = player k + 1).
+    /// Connects to `addr` (`host` or `host:port`) with the host's join `code`, asking for the player numbers in
+    /// `seats` (bit k = player k + 1).
     // ponytail: connect and handshake block the caller (up to 3 s + 10 s on a dead address); a thread if that hurts
-    pub fn connect(addr: &str, seats: u8) -> Result<Self, String> {
-        Self::connect_as(addr, seats, PROTO)
+    pub fn connect(addr: &str, seats: u8, code: &str) -> Result<Self, String> {
+        Self::connect_as(addr, seats, code, PROTO)
     }
 
-    fn connect_as(addr: &str, seats: u8, proto: u16) -> Result<Self, String> {
+    fn connect_as(addr: &str, seats: u8, code: &str, proto: u16) -> Result<Self, String> {
         let addr = addr.trim();
         let e = |e: io::Error| e.to_string();
         let target = if addr.contains(':') { addr.to_socket_addrs() } else { (addr, PORT).to_socket_addrs() }.map_err(e)?.next().ok_or("no address")?;
         let mut sock = TcpStream::connect_timeout(&target, Duration::from_secs(3)).map_err(e)?;
         sock.set_nodelay(true).and(sock.set_read_timeout(Some(READ_TIMEOUT))).and(sock.set_write_timeout(Some(WRITE_TIMEOUT))).map_err(e)?;
-        let mut m = vec![T_HELLO];
-        m.extend_from_slice(MAGIC);
-        m.extend_from_slice(&proto.to_le_bytes());
-        m.push(seats);
-        put_text(&mut m, env!("CARGO_PKG_VERSION"));
-        write_msg(&mut sock, &m).map_err(e)?;
-        let w = read_msg(&mut sock, MAX_OUT).map_err(e)?;
+        let (sp, ours) = spake(code);
+        write_msg(&mut sock, &[&[T_HELLO][..], MAGIC, &proto.to_le_bytes(), &ours].concat()).map_err(e)?;
+        let w = read_msg(&mut sock, MAX_IN).map_err(e)?;
+        let Some((&T_KEY, theirs)) = w.split_first() else { return Err(refusal(&w)) };
+        let mut hs = sp.finish(theirs).map_err(|e| e.to_string()).and_then(|k| noise(&k, true).map_err(|e| e.to_string()))?;
+        let mut hello = vec![seats];
+        put_text(&mut hello, env!("CARGO_PKG_VERSION"));
+        let mut buf = vec![0; NOISE_MAX];
+        let n = hs.write_message(&hello, &mut buf).map_err(|e| e.to_string())?;
+        write_msg(&mut sock, &[&[T_NOISE][..], &buf[..n]].concat()).map_err(e)?;
+        let w = read_msg(&mut sock, MAX_IN).map_err(e)?;
+        let Some((&T_NOISE, msg)) = w.split_first() else { return Err(refusal(&w)) };
+        hs.read_message(msg, &mut buf).map_err(|e| e.to_string())?;
+        let (out, mut inp) = seal(&sock, hs).map_err(e)?;
+        let w = inp.recv(MAX_OUT).map_err(e)?;
         let mut r = Rd(&w);
         let (Some(T_HELLO), Some(ok), Some(seats), Some(text)) = (r.u8(), r.u8(), r.u8(), r.text()) else { return Err("not an OpenMittelland host".into()) };
         if ok == 0 {
             return Err(text);
         }
         let (tx, rx) = mpsc::channel();
-        let mut reader = sock.try_clone().map_err(e)?;
         thread::spawn(move || {
             loop {
-                let m = read_msg(&mut reader, MAX_OUT).ok();
+                let m = inp.recv(MAX_OUT).ok();
                 let gone = m.is_none();
                 if tx.send(m).is_err() || gone {
                     return;
                 }
             }
         });
-        Ok(Self { sock, rx, shot: Shot::blank(), active: false, cursor: None, pointer: (0, 0), turn: String::new(), seats, lost: false, sounds: vec![], sent: ((-1, -1), false), beat: 0 })
+        Ok(Self { sock, out, rx, shot: Shot::blank(), active: false, cursor: None, pointer: (0, 0), turn: String::new(), seats, lost: false, sounds: vec![], sent: ((-1, -1), false), beat: 0 })
     }
 
     /// One tick: takes what the host sent and sends this machine's input (when it changed, and once a second).
@@ -667,7 +938,7 @@ impl Client {
         let now = (input.mouse, input.held.is_some());
         if !self.lost && (now != self.sent || !input.events.is_empty() || self.beat >= BEAT_MS) {
             (self.sent, self.beat) = (now, 0);
-            self.lost = write_msg(&mut self.sock, &encode_input(input, &input.events)).is_err();
+            self.lost = self.out.send(&encode_input(input, &input.events)).is_err();
         }
     }
 
@@ -721,7 +992,8 @@ mod tests {
     /// Joins while the host keeps ticking (it answers a hello in its tick).
     fn join(host: &mut Host, at: &str, seats: u8) -> Client {
         thread::scope(|sc| {
-            let c = sc.spawn(|| Client::connect(at, seats).unwrap());
+            let code = host.code.clone();
+            let c = sc.spawn(move || Client::connect(at, seats, &code).unwrap());
             while !c.is_finished() {
                 host.route(&Input::default(), None, 10);
                 thread::sleep(Duration::from_millis(2));
@@ -779,7 +1051,7 @@ mod tests {
         let mut host = Host::start(0).unwrap();
         let at = format!("127.0.0.1:{}", host.port);
         // another protocol version is refused with the host's version in the text
-        let refused = Client::connect_as(&at, 0, PROTO + 1).err().expect("refused");
+        let refused = Client::connect_as(&at, 0, &host.code, PROTO + 1).err().expect("refused");
         assert!(refused.contains(env!("CARGO_PKG_VERSION")), "{refused}");
         let mut frame = Frame::new([[0; 3]; 256]);
         // player 1 at the host, 2 and 3 on the clients; a second claim of player 2 is not granted
@@ -835,23 +1107,35 @@ mod tests {
         assert!(st.to_snapshot() == before);
         step(&mut st, &mut host, &mut frame, &key(), &mut [(&mut a, Input::default())]);
         assert!(st.to_snapshot() != before);
-        // outside a game (menus) and in shared moments (auction) every player's input counts, not a watcher's
+        // in shared moments (auction) every player's input counts, not a watcher's, and it is marked remote
+        let shared = Seats { turn: None, ..seats(&st) };
         let mut w = join(&mut host, &at, 0);
         w.poll(&key(), 10);
         a.poll(&key(), 10);
-        let (t0, mut got) = (Instant::now(), host.route(&key(), None, 10).events.len());
+        let (t0, mut got, mut remote) = (Instant::now(), host.route(&key(), Some(&shared), 10).events.len(), false);
         while got < 2 {
             assert!(t0.elapsed() < Duration::from_secs(10));
             thread::sleep(Duration::from_millis(2));
-            got += host.route(&Input::default(), None, 10).events.len();
+            got += host.route(&Input::default(), Some(&shared), 10).events.len();
+            remote |= host.remote;
         }
         for _ in 0..50 {
             thread::sleep(Duration::from_millis(2));
-            got += host.route(&Input::default(), None, 10).events.len();
+            got += host.route(&Input::default(), Some(&shared), 10).events.len();
             w.poll(&Input::default(), 10);
             a.poll(&Input::default(), 10);
         }
-        assert_eq!((got, host.ctl, a.active, w.active, w.seats), (2, Ctl::All, true, false, 0));
+        assert_eq!((got, remote, host.ctl, a.active, w.active, w.seats), (2, true, Ctl::All, true, false, 0));
+        // outside a game (start menu, player setup) only the host acts: the client's Enter is dropped
+        a.poll(&key(), 10);
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_millis(300) {
+            let i = host.route(&Input::default(), None, 10);
+            assert!(i.events.is_empty() && !host.remote && host.ctl == Ctl::Local);
+            a.poll(&Input::default(), 10);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(host.route(&key(), None, 10).events.len(), 1);
         // the host stops: the client notices
         drop(host);
         let t0 = Instant::now();
@@ -873,18 +1157,129 @@ mod tests {
         // a change of two pixels in one row travels as one short span, no palette
         let mut b = a.clone();
         (b.pixels[9 * W + 10], b.pixels[9 * W + 20]) = (1, 2);
-        let d = encode_frame(Some(&a), &b);
-        assert_eq!(d.len(), 2 + 6 + 11);
-        apply_frame(&mut got, &d[1..]).unwrap();
+        assert_eq!(frame_spans(Some(&a), &b).len(), 1 + 6 + 11);
+        apply_frame(&mut got, &encode_frame(Some(&a), &b)[1..]).unwrap();
         assert!(got == b);
-        // hicolor: a mode change sends everything
+        // hicolor: a mode change sends everything; a flat picture compresses to almost nothing
         let c = Shot { hicolor: true, pixels: vec![0x7ABC; W * H], ..b.clone() };
-        apply_frame(&mut got, &encode_frame(Some(&b), &c)[1..]).unwrap();
+        let m = encode_frame(Some(&b), &c);
+        assert!(m.len() < 8000, "{}", m.len());
+        apply_frame(&mut got, &m[1..]).unwrap();
         assert!(got == c);
         // malformed spans are refused, not applied out of bounds
-        assert!(apply_frame(&mut got, &[0, 0xE0, 1, 0, 0, 1, 0, 9]).is_none());
-        assert!(apply_frame(&mut got, &[0, 0, 0, 0x7F, 2, 2, 0, 9, 9]).is_none());
-        assert!(apply_frame(&mut got, &[0, 0, 0, 0, 0, 5, 0, 9]).is_none());
+        assert!(apply_spans(&mut got, &[0xE0, 1, 0, 0, 1, 0, 9]).is_none());
+        assert!(apply_spans(&mut got, &[0, 0, 0x7F, 2, 2, 0, 9, 9]).is_none());
+        assert!(apply_spans(&mut got, &[0, 0, 0, 0, 5, 0, 9]).is_none());
+        // and so are a length beyond any frame, a length the block does not fill, and a broken block
+        let ok = encode_frame(None, &a);
+        let mut big = ok.clone();
+        big[1..5].copy_from_slice(&(MAX_FRAME as u32 + 1).to_le_bytes());
+        assert!(apply_frame(&mut got, &big[1..]).is_none());
+        let mut long = ok.clone();
+        long[1..5].copy_from_slice(&(frame_spans(None, &a).len() as u32 + 1).to_le_bytes());
+        assert!(apply_frame(&mut got, &long[1..]).is_none());
+        assert!(apply_frame(&mut got, &ok[1..ok.len() - 3]).is_none());
+    }
+
+    /// What a film costs on the wire (needs `MAD_DATA`): the host's frames every 30 ms (as `NetHost` draws them)
+    /// for the first 30 s of the intro and two in-game scene films, spans plain against LZ4. Prints the rates
+    /// (`cargo test -p mad-app film_bandwidth -- --nocapture`).
+    #[test]
+    fn real_film_bandwidth() {
+        use crate::screens::{Ctx, Screen, film::Film};
+        let Some(assets) = crate::screens::game::tests::test_assets() else { return };
+        let mut audio = crate::audio::Audio::new(false);
+        let mut ctx = Ctx { assets: &assets, audio: &mut audio, music_dir: None };
+        for name in ["INTRO.FLC", "FEUER.FLC", "HOCHZEIT.FLC"] {
+            let film = if name == "INTRO.FLC" { Film::intro(&assets, name, |_| crate::screens::Next::Stay) } else { Film::new(&assets, name, |_| crate::screens::Next::Stay) };
+            let Some(mut f) = film else { continue };
+            let mut frame = Frame::new(assets.palette);
+            let (mut prev, mut plain, mut packed, mut ms) = (None::<Shot>, 0, 0, 0);
+            while ms < 30_000 && !f.done() {
+                for _ in 0..3 {
+                    let _ = f.update(&mut ctx, &Input::default(), 10);
+                }
+                ms += 30;
+                f.draw(&mut frame, &assets, (0, 0));
+                let cur = Shot { pixels: frame.pixels.clone(), palette: frame.palette, hicolor: frame.hicolor };
+                if prev.as_ref() != Some(&cur) {
+                    // with the message's tag and length; the sealed record adds 18 bytes per 64 KiB either way
+                    plain += 1 + 4 + frame_spans(prev.as_ref(), &cur).len();
+                    packed += 4 + encode_frame(prev.as_ref(), &cur).len();
+                    prev = Some(cur);
+                }
+            }
+            let rate = |b: usize| b as f64 * 1000.0 / ms as f64 / 1024.0;
+            eprintln!("{name} ({} s, hicolor {}): plain {:.0} KiB/s, LZ4 {:.0} KiB/s ({:.1}x)", ms / 1000, frame.hicolor, rate(plain), rate(packed), plain as f64 / packed as f64);
+            assert!(packed < plain, "{name}");
+        }
+        // a cut to a new screen sends it whole: the Kontor in hicolor
+        let mut assets = assets;
+        if assets.set_hicolor(true).is_ok() {
+            let st = mad_sim::State::new_game(9, 3, &[mad_sim::world::HumanSetup::test(4)]).unwrap();
+            let g = crate::screens::game::Game::start(&assets, st);
+            let mut frame = Frame::new(assets.palette);
+            g.draw(&mut frame, &assets, (0, 0));
+            let cur = Shot { pixels: frame.pixels.clone(), palette: frame.palette, hicolor: frame.hicolor };
+            eprintln!("Kontor, whole hicolor frame: plain {} KiB, LZ4 {} KiB", frame_spans(None, &cur).len() / 1024, encode_frame(None, &cur).len() / 1024);
+        }
+    }
+
+    #[test]
+    fn join_codes() {
+        let c = new_code();
+        assert_eq!((c.len(), &c[5..6]), (11, "-"));
+        assert_eq!(normalize_code(&c).len(), CODE_LEN);
+        assert_ne!(c, new_code());
+        // case, separators and the look-alikes do not matter
+        assert_eq!(normalize_code(" 7kq2m-9xoil "), "7KQ2M9X011");
+    }
+
+    /// A wrong join code is refused with a clear text before anything of the game is sent; after `MAX_TRIES`
+    /// failures the address is refused even with the right code. The right code joins over an encrypted stream
+    /// (a frame and the input travel).
+    #[test]
+    fn join_code_refused_and_accepted() {
+        let mut host = Host::start(0).unwrap();
+        let at = format!("127.0.0.1:{}", host.port);
+        let mut frame = Frame::new([[0; 3]; 256]);
+        frame.pixels[1234] = 77;
+        host.publish(&frame, Some(Cursor::Arrow));
+        // the right code, typed in lower case without the dash
+        host.code = normalize_code(&host.code).to_lowercase();
+        let mut c = join(&mut host, &at, 0b1);
+        let seats = Seats { humans: vec![(4, "P4".into())], turn: Some(4) };
+        let t0 = Instant::now();
+        loop {
+            c.poll(&key(), 10);
+            let i = host.route(&Input::default(), Some(&seats), 10);
+            if c.shot.pixels == frame.pixels && i.events == [Event::Key(Key::Enter)] && host.remote {
+                break;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(10), "no frame or input over the encrypted stream");
+            thread::sleep(Duration::from_millis(2));
+        }
+        drop(c);
+        let joined = host.notes.len();
+        for _ in 0..MAX_TRIES {
+            let e = Client::connect(&at, 0b10, "AAAAA-AAAAA").err().expect("a wrong code was taken");
+            assert!(e.contains("Wrong join code"), "{e}");
+        }
+        let e = thread::scope(|sc| {
+            let code = host.code.clone();
+            let c = sc.spawn(move || Client::connect(&at, 0b10, &code).err().expect("refused"));
+            while !c.is_finished() {
+                host.route(&Input::default(), None, 10);
+                thread::sleep(Duration::from_millis(2));
+            }
+            c.join().unwrap()
+        });
+        assert!(e.contains("Too many"), "{e}");
+        for _ in 0..20 {
+            host.route(&Input::default(), None, 10);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(host.notes[joined..].iter().all(|n| matches!(n, Note::Left(..))), "{:?}", host.notes);
     }
 
     #[test]

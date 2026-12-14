@@ -473,6 +473,10 @@ impl Screen for Game {
         Some(self.net_seats())
     }
 
+    fn set_remote(&mut self, remote: bool) {
+        self.remote = remote;
+    }
+
     fn update(&mut self, ctx: &mut Ctx, input: &Input, dt_ms: u32) -> Next {
         self.release_held();
         ctx.audio.set_volumes(self.cfg.vol[1], self.cfg.vol[0]);
@@ -831,7 +835,9 @@ impl Game {
         }
         if hit(BANNER_RECT, pos) {
             // Banner (0x4D1E0): Spieloptionen (§10.8).
-            self.room = Some(Room::Optionen);
+            if !self.host_only(&Action::Room(Some(Room::Optionen))) {
+                self.room = Some(Room::Optionen);
+            }
             return;
         }
         // First match wins where rectangles overlap (Bezahlung over Handel), see `spot_table`.
