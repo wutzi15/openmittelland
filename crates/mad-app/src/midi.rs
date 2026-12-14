@@ -55,11 +55,22 @@ pub struct Midi {
     dir: PathBuf,
     font_path: Option<PathBuf>,
     font: Option<Arc<SoundFont>>,
+    /// why the SoundFont failed to load, kept for the Extras page
+    err: Option<String>,
 }
 
 impl Midi {
     pub fn new(dir: PathBuf, font_path: Option<PathBuf>) -> Self {
-        Self { dir, font_path, font: None }
+        Self { dir, font_path, font: None, err: None }
+    }
+
+    /// Why no SoundFont plays: `Some(None)` none was found, `Some(Some(e))` it failed to load with `e`; None while
+    /// it loaded or has not been tried yet.
+    pub fn problem(&self) -> Option<Option<&str>> {
+        match (&self.font, &self.font_path, &self.err) {
+            (None, None, e) => Some(e.as_deref()),
+            _ => None,
+        }
     }
 
     /// A looping source of song `n`, or None (no SoundFont, bad file); errors are printed once per cause.
@@ -70,6 +81,7 @@ impl Midi {
                 Ok(f) => (self.font, self.font_path) = (Some(Arc::new(f)), Some(path)),
                 Err(e) => {
                     eprintln!("soundfont {}: {e}", path.display());
+                    self.err = Some(e);
                     return None;
                 }
             }
@@ -190,7 +202,8 @@ mod tests {
     fn real_songs_parse_and_render() {
         let Ok(root) = std::env::var("MAD_DATA") else { return };
         let font = Arc::new(SoundFont::new(&mut &tiny_sf2()[..]).unwrap());
-        let mut m = Midi { dir: Path::new(&root).join("MIDSONGS"), font_path: None, font: Some(font) };
+        let mut m = Midi { dir: Path::new(&root).join("MIDSONGS"), font_path: None, font: Some(font), err: None };
+        assert_eq!(m.problem(), None);
         for n in 1..=24u8 {
             let mut src = m.source(n).unwrap_or_else(|| panic!("song {n}"));
             let s: Vec<f32> = src.by_ref().take(3 * 2 * RATE as usize).collect();
@@ -201,6 +214,14 @@ mod tests {
         let len = m.source(7).unwrap().count() as f32 / (2 * RATE) as f32;
         assert!((9.0..12.0).contains(&len), "song 7 lasts {len} s");
         assert_eq!(song_file(0x18).as_deref(), Some("SONGO.MID"));
+        // a missing and a broken SoundFont say why
+        assert_eq!(Midi::new(m.dir.clone(), None).problem(), Some(None));
+        let bad = std::env::temp_dir().join(format!("mad-bad-{}.sf2", std::process::id()));
+        std::fs::write(&bad, b"not a soundfont").unwrap();
+        let mut b = Midi::new(m.dir.clone(), Some(bad.clone()));
+        assert!(b.problem().is_none() && b.source(1).is_none());
+        assert!(matches!(b.problem(), Some(Some(e)) if !e.is_empty()), "{:?}", b.problem());
+        let _ = std::fs::remove_file(bad);
         assert!(song_file(0).is_none() && song_file(25).is_none());
     }
 }

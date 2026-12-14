@@ -559,6 +559,7 @@ impl Game {
                             Pref::MidiMusic => {
                                 p.midi_music ^= true;
                                 ctx.audio.use_midi(p.midi_music, ctx.music_dir.as_deref());
+                                self.midi_problem = ctx.audio.midi_problem();
                             }
                         }
                         self.st.house = p.house();

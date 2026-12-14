@@ -20,7 +20,7 @@ fn real_present_bench() {
     let kontor: Vec<Frame> = (0..8).map(|i| frame(&g, (100 + 7 * i, 200 + 5 * i))).collect();
     g.room = Some(Room::Handel);
     let map = frame(&g, (60, 440));
-    for (dw, dh, integer) in [(1920, 1080, true), (2560, 1440, true), (3840, 2160, true), (3840, 2160, false)] {
+    for (dw, dh, integer) in [(1280, 960, true), (2560, 1920, true), (3840, 2160, true), (3840, 2160, false)] {
         let mut out = vec![0u32; dw * dh];
         for look in [Look::Original, Look::Smooth, Look::Text, Look::Mmpx] {
             let mut p = Presenter::default();

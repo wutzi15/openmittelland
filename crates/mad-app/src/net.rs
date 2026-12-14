@@ -72,9 +72,9 @@ const T_NOISE: u8 = 7;
 
 const NOISE: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
 const SPAKE_ID: &[u8] = b"OpenMittelland network game";
-/// Join code: Crockford base32 (no I, L, O, U), 10 characters = 50 bits.
-const CODE_CHARS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const CODE_LEN: usize = 10;
+/// Join code: 16 decimal digits = 53 bits. Digits only, because the game's font draws digits plainly while its
+/// Fraktur capitals pair up (B/V/W, C/E, K/R, X/Y/Z). Codes typed with letters (older versions) still work.
+const CODE_LEN: usize = 16;
 /// Handshakes an address may start without completing one (wrong codes, aborted tries) before it is refused.
 const MAX_TRIES: u32 = 5;
 /// Largest Noise message, and the plaintext of one sealed record (the AEAD tag takes 16 bytes).
@@ -113,12 +113,17 @@ fn read_msg(s: &mut impl Read, max: usize) -> io::Result<Vec<u8>> {
     Ok(body)
 }
 
-/// A fresh join code from the system's random source, shown as two groups of five ("7KQ2M-9XD4H").
+/// A fresh join code from the system's random source, shown as four groups of four ("4821-3905-7211-6340").
 pub fn new_code() -> String {
-    let mut b = [0u8; CODE_LEN];
-    getrandom::fill(&mut b).expect("the system random source");
-    let s: String = b.iter().map(|&v| CODE_CHARS[v as usize & 31] as char).collect();
-    format!("{}-{}", &s[..5], &s[5..])
+    let mut digits = Vec::with_capacity(CODE_LEN);
+    while digits.len() < CODE_LEN {
+        let mut b = [0u8; 32];
+        getrandom::fill(&mut b).expect("the system random source");
+        // bytes 250..=255 are dropped so every digit is equally likely
+        digits.extend(b.iter().filter(|&&v| v < 250).map(|&v| (b'0' + v % 10) as char));
+    }
+    digits.truncate(CODE_LEN);
+    digits.chunks(4).map(String::from_iter).collect::<Vec<_>>().join("-")
 }
 
 /// A typed code as the key exchange uses it: upper case, separators dropped, and the look-alikes read as Crockford
@@ -1228,8 +1233,8 @@ mod tests {
     #[test]
     fn join_codes() {
         let c = new_code();
-        assert_eq!((c.len(), &c[5..6]), (11, "-"));
-        assert_eq!(normalize_code(&c).len(), CODE_LEN);
+        assert_eq!((c.len(), &c[4..5], &c[14..15]), (19, "-", "-"));
+        assert!(normalize_code(&c).len() == CODE_LEN && normalize_code(&c).bytes().all(|b| b.is_ascii_digit()));
         assert_ne!(c, new_code());
         // case, separators and the look-alikes do not matter
         assert_eq!(normalize_code(" 7kq2m-9xoil "), "7KQ2M9X011");

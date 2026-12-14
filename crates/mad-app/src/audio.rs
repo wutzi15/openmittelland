@@ -55,6 +55,11 @@ impl Audio {
         self.midi = Some(midi);
     }
 
+    /// Ours: with the MIDI option on, why the soundtrack plays instead (`Midi::problem`).
+    pub fn midi_problem(&self) -> Option<Option<String>> {
+        self.midi.as_ref().filter(|_| self.use_midi)?.problem().map(|e| e.map(str::to_string))
+    }
+
     /// Ours (Extras "Musik"): the original MIDI songs instead of the soundtrack; restarts the current song.
     pub fn use_midi(&mut self, on: bool, dir: Option<&Path>) {
         if on != self.use_midi {

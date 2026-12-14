@@ -525,6 +525,8 @@ pub struct Game {
     undo: Option<Box<State>>,
     /// Ours: the game number this game was started with (not in the save, so unknown after a load).
     pub(super) seed: Option<u32>,
+    /// Ours: why the MIDI music option plays the soundtrack (`Audio::midi_problem`), shown on the Extras page.
+    midi_problem: Option<Option<String>>,
     tables: Tables,
     branch: Option<usize>,
     room: Option<Room>,
@@ -851,6 +853,7 @@ impl Game {
             st,
             undo: None,
             seed: None,
+            midi_problem: None,
             tables,
             branch: None,
             room: None,

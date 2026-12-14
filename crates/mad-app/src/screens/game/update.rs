@@ -480,6 +480,7 @@ impl Screen for Game {
     fn update(&mut self, ctx: &mut Ctx, input: &Input, dt_ms: u32) -> Next {
         self.release_held();
         ctx.audio.set_volumes(self.cfg.vol[1], self.cfg.vol[0]);
+        self.midi_problem = ctx.audio.midi_problem();
         self.scroll_sync(ctx.assets);
         let click = input.events.iter().find_map(|e| if let Event::Left(x, y) = e { Some((*x, *y)) } else { None });
         self.track_pointer(ctx.assets, input, click, dt_ms);

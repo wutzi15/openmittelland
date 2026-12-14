@@ -127,6 +127,18 @@ impl Game {
                     let value = [&[crate::text::PAD_MARK, slot][..], &t(&value)].concat();
                     f.bullet(&t(&label), tog.clone()).raw(b"$E$R").item(value, tog).raw(b"$N$|");
                 }
+                // ours: the MIDI option without a usable SoundFont says so (the soundtrack plays instead)
+                if page == 0
+                    && let Some(e) = &self.midi_problem
+                {
+                    let why = match e {
+                        None => tr("Keine SoundFont: es spielt der Soundtrack\n(soundfont.sf2 neben das Programm legen)", "No SoundFont found: the soundtrack plays\n(put soundfont.sf2 next to the program)"),
+                        Some(e) => format!("{}\n({})", tr("SoundFont unlesbar: es spielt der Soundtrack", "SoundFont unreadable: the soundtrack plays"), e.chars().take(40).collect::<String>()),
+                    };
+                    for line in why.lines() {
+                        f.raw(b"$C").txt(line).raw(b"$N");
+                    }
+                }
                 // on the short page: the display page is full since "Bild"
                 if page == 2
                     && let Some(seed) = self.seed
@@ -149,12 +161,15 @@ impl Game {
                 }
                 // the other two pages
                 let names = [tr("Anzeige...", "Display..."), tr("Hilfen...", "Helpers..."), tr("Hausregeln...", "House rules...")];
-                f.raw(b"$Z$C");
+                // with the SoundFont note: wider and taller for its two lines, no gap before the openers
+                let note = page == 0 && self.midi_problem.is_some();
+                f.raw(if note { &b"$C"[..] } else { b"$Z$C" });
                 for k in (0..3u8).filter(|&k| k != page % 3) {
                     f.item(t(&names[k as usize]), Action::Open(Menu::Extras(k))).raw(b"    ");
                 }
                 // taller than Optionen: the helpers page holds twelve rows and the three openers
-                self.popups.push_back(f.popup_at([80, 20, 480, 440]).with_menu(m));
+                let rect = if note { [40, 4, 560, 472] } else { [80, 20, 480, 440] };
+                self.popups.push_back(f.popup_at(rect).with_menu(m));
                 return None;
             }
             Menu::Music => {

@@ -106,6 +106,38 @@ fn real_extras_window() {
     assert!(g.st.house == mad_sim::state::House::default());
 }
 
+/// Ours (prefs `midi_music`): switched on without a SoundFont, the Extras page says the soundtrack plays and
+/// where the SoundFont goes; switched off, the line is gone.
+#[test]
+fn real_extras_missing_soundfont() {
+    let Some(assets) = test_assets() else { return };
+    let mut g = Game::start(&assets, State::new_game(9, 3, &[mad_sim::world::HumanSetup::test(4)]).unwrap());
+    g.popups.clear();
+    let mut audio = crate::audio::Audio::new(false);
+    audio.set_midi(crate::midi::Midi::new(assets.root.join("MIDSONGS"), None));
+    let mut ctx = ctx_for(&assets, &mut audio);
+    let src = |g: &Game| match g.popups.front() { Some(p @ Popup::Choice { src, rect, .. }) => (String::from_utf8_lossy(src).into_owned(), (p.window(&assets, &[]).unwrap().laid.height, rect[3] - 2 * text::INSET)), _ => panic!("the page") };
+    g.act_keep(Action::Opt(Opt::Pref(Pref::MidiMusic), Menu::Extras(0)), &mut ctx);
+    shot(&g, &assets, "extras_no_soundfont");
+    let (s, fits) = src(&g);
+    assert!(s.contains("Keine SoundFont:") && s.contains("soundfont.sf2") && fits.0 <= fits.1, "{s} {fits:?}");
+    g.popups.clear();
+    // a file that is no SoundFont: its load error in short
+    let bad = assets.user_saves.join("bad.sf2");
+    std::fs::write(&bad, b"no soundfont").unwrap();
+    let mut m = crate::midi::Midi::new(assets.root.join("MIDSONGS"), Some(bad));
+    assert!(m.source(1).is_none());
+    g.midi_problem = m.problem().map(|e| e.map(str::to_string));
+    g.open(&assets, Menu::Extras(0));
+    shot(&g, &assets, "extras_bad_soundfont");
+    let (s, fits) = src(&g);
+    assert!(s.contains("SoundFont unlesbar") && fits.0 <= fits.1, "{s} {fits:?}");
+    g.popups.clear();
+    g.act_keep(Action::Opt(Opt::Pref(Pref::MidiMusic), Menu::Extras(0)), &mut ctx);
+    assert!(!src(&g).0.contains("SoundFont"));
+    let _ = std::fs::remove_dir_all(&assets.user_saves);
+}
+
 /// Ours (prefs `event_log`, `order_copy`, `confirmations`): off, nothing is collected and the keys and actions
 /// behave as before; on, the Chronik holds the report lines of turn-end and year-end windows (key L shows them
 /// newest first), C/E copy a branch's orders through the sim, and a plot asks Ja/Nein first.

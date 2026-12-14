@@ -109,7 +109,7 @@ impl NetHost {
             Some(Err(_)) => format!("{} {}", p.tr("Internet: kein UPnP, im Router TCP-Port weiterleiten:", "Internet: no UPnP, forward TCP port on the router:"), h.port),
         };
         self.note = (
-            format!("{} {at}   Code: {}\n{internet}\n{} {}. F8 {}.", p.tr("Netzwerkspiel unter", "Network game at"), h.code, h.clients(), p.tr("verbunden", "connected"), p.tr("trennt den Spieler am Zug", "drops the player in turn")),
+            format!("{} {at}\nCode: {}\n{internet}\n{} {}. F8 {}.", p.tr("Netzwerkspiel unter", "Network game at"), h.code, h.clients(), p.tr("verbunden", "connected"), p.tr("trennt den Spieler am Zug", "drops the player in turn")),
             3 * NOTE_MS,
         );
     }
@@ -415,7 +415,7 @@ mod tests {
         let mut frame = Frame::new(assets.palette);
         menu(&assets).draw(&mut frame, &assets, (300, 215));
         shot(&frame, "net_menu");
-        let mut join = Join::new("192.168.2.10:16000".into(), "7KQ2M-9XD4H".into(), 0b10);
+        let mut join = Join::new("192.168.2.10:16000".into(), "4821-3905-7211-6340".into(), 0b10);
         join.err = Some("Connection refused (os error 61)".into());
         join.draw(&mut frame, &assets, (300, 300));
         shot(&frame, "net_join");
