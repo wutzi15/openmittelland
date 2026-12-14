@@ -424,6 +424,13 @@ Same 315 pairs and method (`yearend_parity batch`, k < 20 000; `runpairs-par.sh`
 - **Left: 1701** (auction year, no anchor: `anchor 8 40` finds no state from the skill gains), best batch run 2 030 bytes. Not analysed.
 - **Turn years**: none byte-identical, as before (the settlement's unknown harness draws, see 2026-12). 79 stay big, 43 small, 60 without a hit; 12 earlier misses now have a hit and 4 more are small. None got worse in class.
 
+### Re-run 2026-12d (artifacts `longrun/ab-2026-12d/`)
+Same 315 pairs and method, build `cc8bd6d` with `rules-76` built: the goods lot's destination (water types: first branch in the first navigable city, city order; other types: `pick_property`, one draw) and its money to the branch's current owner, no return of an unoffered lot's transporters, types 27/28 on the default arm of the year-end record pass, the feast's guest count + 1 and favour draw order. `cmp.py` compares `cls.txt` with `ab-2026-12c/cls.txt` (`cmp-12c.txt`).
+- **Prisoner years: 114 of 114 byte-identical** (was 113). 1701 (pair 134) now hits 0 bytes at k = 2 129 in the batch (was 2 030 bytes); `anchor auto-134.DAT auto-135.DAT 3 40` start `66bbfc0d` gives 0 of 69 337 bytes.
+- **Anchored** (`anchored-diff.txt`): the 17 anchored years of 2026-12c and 1701 all at **0** bytes. The long-run 1619 check (`MAD_RESEED=974de1ea`, `1619-auto18.DAT` → `1620-auto19.DAT`) stays at 0 of 69 191.
+- **Turn years** (201): buckets unchanged at 91 big, 47 small, 63 without a hit, none byte-identical. Six changed: 1780 (3 439 → 3 250), 1857 (2 304 → 308), 1867 (2 275 → 1 689) and 1910 (no hit → 4 618) better; 1846 (1 754 → 2 886) and 1894 (4 183 → no hit) worse. All six were big or missed before; with the settlement's unknown draws a turn year's best k is a coincidence, and the only change that reaches a passive run's year is the auction's extra draw (the human holds no tribute or feast).
+- Hostile soak `soak 1 300 100 8 8 3`: 300 games, 21 615 game-years, 0 failures. Playbot (seeds 1..32, 100 years, strategy 63, house 0 and 15): output identical to the build before (no auction lot is sold and no feast held in the bot's games).
+
 ### Screens on late and early saves (pixel diff, fuzz 12 %)
 Long-run autosave 1851 (auto-304: populations in the millions, prices and Lager costs above two million Taler, human −45 202 Taler):
 - Erträge book 1 433 px (cursor frame), Kontor 0, Spielstand 266 (the cached net worth /100 "7.563", same), Schreibstube 10, Hinterzimmer 0, Handel 167, Kirche 0, Söldner & Räuber map 0, Löhne 0.
