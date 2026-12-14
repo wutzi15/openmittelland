@@ -99,6 +99,16 @@ impl State {
         }
     }
 
+    /// rules-76 §1.2: a goods lot's destination. Water types take w's first branch in the first navigable city 0..9
+    /// (city order, no draw); the others a random branch of w (pick_property, one draw whenever he has one).
+    fn lot_dest(&mut self, w: usize, t: usize) -> Option<usize> {
+        if needs_water(t) {
+            (0..CITIES).filter(|&c| navigable(c)).find_map(|c| self.branch_at(w, c))
+        } else {
+            self.pick_property(KIND_BRANCH, w)
+        }
+    }
+
     fn may_bid(&self, p: usize, need: Need, price: i32) -> bool {
         let ok = match need {
             Need::Any => true,
@@ -322,9 +332,9 @@ impl State {
                     let won = if attend { self.bid(base, need, n as u8, [0x15A, 0x15C, 0x15E, 0x15B, 0x15D, 0x15F][t.min(5)], ch) } else { None };
                     match won {
                         Some((w, price)) => {
+                            let dest = self.lot_dest(w, t);
                             self.pay(w, price);
-                            self.add_cash(seller, price);
-                            let dest = self.props_of(w, KIND_BRANCH).find(|&x| !needs_water(t) || navigable(self.props[x].loc() as usize));
+                            self.credit_owner(b, price);
                             if let Some(d) = dest {
                                 self.add_transporters(d, t, cnt, cond);
                             }
@@ -332,13 +342,13 @@ impl State {
                             self.hall_line(ch, 2, [0x15A, 0x15C, 0x15E, 0x15B, 0x15D, 0x15F][t.min(5)], 12, seller as u8, w as u8, [cnt as i32, t as i32, loc as i32, price]);
                             ev.push(Event::AuctionSold { lot: n as u8, winner: w as u8, price, kind: 12, loc, count: cnt, typ: t as u8, word: 0 });
                         }
-                        // unsold: the text for every lot, transporters back to the seller's slot, a dummy's too
-                        // (rules-15 §1, rules-68 §2.2)
+                        // offered and unsold: the text, transporters back to the seller's slot, a dummy's too
+                        // (rules-15 §1, rules-68 §2.2); nobody attending: not returned (rules-76 §1.3)
                         None => {
                             if attend {
                                 self.hall_line(ch, 3, 0x15A, 12, seller as u8, 0, [0; 4]);
+                                self.add_transporters(b, t, cnt, cond)
                             }
-                            self.add_transporters(b, t, cnt, cond)
                         }
                     }
                 }
@@ -423,6 +433,45 @@ mod tests {
         }
         assert_eq!(st.bid(300, Need::Any, 0, 0x15A, &mut crate::Auto), None);
         assert!(st.rng == r);
+    }
+
+    /// rules-76 §1.2: goods lot destination. Water: city order, no draw; land: one draw even with one branch.
+    #[test]
+    fn rules76_s1_2_lot_dest() {
+        let mut st = State::blank(7);
+        let w = 5;
+        assert_eq!(st.lot_dest(w, KARREN), None);
+        let b9 = st.property_create(KIND_BRANCH, 9, w as u8).unwrap();
+        let r0 = st.rng;
+        assert_eq!(st.lot_dest(w, KARREN), Some(b9));
+        assert!(st.rng != r0, "one draw with a single branch");
+        let b3 = st.property_create(KIND_BRANCH, 3, w as u8).unwrap();
+        st.property_create(KIND_BRANCH, 1, w as u8).unwrap();
+        let r0 = st.rng;
+        assert_eq!(st.lot_dest(w, SCHIFF), Some(b3));
+        assert!(st.rng == r0, "water: no draw");
+        assert!(b9 < b3);
+    }
+
+    /// rules-76 §1.3: nobody attends, an unoffered goods lot's transporters are not returned.
+    #[test]
+    fn rules76_s1_3_no_attendance_keeps_transporters() {
+        struct No;
+        impl Choices for No {
+            fn ask(&mut self, q: &Ask) -> u32 {
+                matches!(q, Ask::AttendAuction { .. }) as u32
+            }
+        }
+        let mut st = State::new_game(1, 3, &[crate::world::HumanSetup::test(1)]).unwrap();
+        st.year = 1620;
+        st.heap.alloc(3, NOBODY, NONE, 0);
+        let s = (0..PERSONS).find(|&x| st.persons[x].used() && !st.persons[x].human()).unwrap();
+        let b = st.property_create(KIND_BRANCH, 2, s as u8).unwrap();
+        let i = st.heap.alloc(12, s as u8, b as u8, 0).unwrap();
+        st.heap.recs[i][4..7].copy_from_slice(&[KARREN as u8, 10, 50]);
+        let before = st.props[b].trans(KARREN);
+        st.auction_settle(&mut No, &mut vec![]);
+        assert_eq!(st.props[b].trans(KARREN), before);
     }
 
     /// rules-75 §2.3: a castle lot's money goes to the property's current owner, not to the record's owner byte.
