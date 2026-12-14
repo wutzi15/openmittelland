@@ -185,7 +185,7 @@ impl Screen for NetHost {
         // the host's own additions: the remote player's pointer and the note, drawn with this machine's icons and
         // font, which are hicolor in hicolor mode while a film leaves an 8-bit frame
         if assets.hicolor && (self.note.1 > 0 || !local && cursor.is_some()) {
-            frame.to_hicolor();
+            frame.make_hicolor();
         }
         if !local && let Some(c) = cursor {
             frame.blit(&assets.icon(c.icon())[0], h.mouse.0, h.mouse.1);

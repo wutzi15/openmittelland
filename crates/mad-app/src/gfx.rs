@@ -83,7 +83,7 @@ impl Frame {
     }
 
     /// Switches an 8-bit frame to hicolor through its palette (lossless), so hicolor images can be drawn on it.
-    pub fn to_hicolor(&mut self) {
+    pub fn make_hicolor(&mut self) {
         if !self.hicolor {
             for p in &mut self.pixels {
                 *p = rgb555(self.palette[*p as usize & 255]);
