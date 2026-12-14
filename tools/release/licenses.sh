@@ -16,7 +16,7 @@ The complete source code of this release is at
   (archive: https://github.com/wutzi15/openmittelland/archive/refs/tags/v$V.tar.gz)
 
 The program contains the Rust crates listed below, each under the licence it is listed with. The source code of
-every crate, including the MPL-2.0 crates (Symphonia), is available at the crates.io address given with it and in
+every crate, including the MPL-2.0 crates (Symphonia, attohttpc), is available at the crates.io address given with it and in
 its repository.
 
 ================================================================================
