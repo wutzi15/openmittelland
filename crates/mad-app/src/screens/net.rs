@@ -42,7 +42,7 @@ fn numbers(seats: u8) -> String {
 
 /// A parchment line along the bottom edge.
 fn strip(frame: &mut Frame, assets: &Assets, s: &str) {
-    let laid = text::layout(&assets.font, &[b"$t$L".as_slice(), &esc(s).split(|&c| c == b'\n').collect::<Vec<_>>().join(&b"$N"[..])].concat(), &[], &[], 644, &[]);
+    let laid = text::layout(&assets.font, &[b"$t$L".as_slice(), &s.split('\n').map(esc).collect::<Vec<_>>().join(&b"$N"[..])].concat(), &[], &[], 644, &[]);
     let h = laid.height + 6;
     let y = 480 - h;
     frame.fill_rgb([0, y, 640, h], [52, 30, 10]);
@@ -182,7 +182,11 @@ impl Screen for NetHost {
         let h = &self.host;
         let local = !matches!(h.ctl, Ctl::Peer(_));
         let cursor = self.inner.draw(frame, assets, if h.ctl == Ctl::Local { mouse } else { h.mouse });
-        // the host's own additions: the remote player's pointer and the note
+        // the host's own additions: the remote player's pointer and the note, drawn with this machine's icons and
+        // font, which are hicolor in hicolor mode while a film leaves an 8-bit frame
+        if assets.hicolor && (self.note.1 > 0 || !local && cursor.is_some()) {
+            frame.to_hicolor();
+        }
         if !local && let Some(c) = cursor {
             frame.blit(&assets.icon(c.icon())[0], h.mouse.0, h.mouse.1);
         }
@@ -363,6 +367,37 @@ mod tests {
     use crate::screens::game::Game;
     use mad_sim::{State, world::HumanSetup};
     use std::time::{Duration, Instant};
+
+    /// An 8-bit film under the host's note in hicolor mode: the note's hicolor glyphs used to land in the 8-bit
+    /// frame and crash the palette lookup on present. Every pixel must stay presentable, and the note keeps its
+    /// three lines (`\n` used to vanish in the codepage conversion).
+    #[test]
+    fn real_host_note_over_film() {
+        struct Film;
+        impl Screen for Film {
+            fn update(&mut self, _: &mut Ctx, _: &Input, _: u32) -> Next {
+                Next::Stay
+            }
+            fn draw(&self, frame: &mut Frame, _: &Assets, _: (i32, i32)) -> Option<Cursor> {
+                frame.hicolor = false;
+                frame.pixels.iter_mut().enumerate().for_each(|(i, p)| *p = (i % 256) as u16);
+                None
+            }
+        }
+        let Some(assets) = crate::screens::game::tests::test_assets() else { return };
+        let mut h = NetHost::new(Box::new(Film), Host::start(0).unwrap(), std::sync::mpsc::channel().1, &assets);
+        h.hello(&assets);
+        let mut frame = Frame::new(assets.palette);
+        h.draw(&mut frame, &assets, (0, 0));
+        assert!(frame.hicolor || frame.pixels.iter().all(|&p| p < 256), "8-bit frame holds hicolor values");
+        let (fw, fh) = (crate::gfx::W, crate::gfx::H);
+        let mut out = vec![0u32; fw * fh];
+        frame.present(&mut out, fw, fh, true);
+        let lay = |src: Vec<u8>| text::layout(&assets.font, &[b"$t$L".as_slice(), &src].concat(), &[], &[], 644, &[]).height;
+        let lines = lay(h.note.0.split('\n').map(esc).collect::<Vec<_>>().join(&b"$N"[..]));
+        let old = lay(esc(&h.note.0).split(|&c| c == b'\n').collect::<Vec<_>>().join(&b"$N"[..]));
+        assert!(lines > old, "note lost its line breaks: {lines} vs {old}");
+    }
 
     /// The real game hosted for a second machine (needs `MAD_DATA`): the client shows the host's picture, the game
     /// waits for the first player at the host and takes nothing from the client meanwhile, and after the host's

@@ -82,6 +82,16 @@ impl Frame {
         }
     }
 
+    /// Switches an 8-bit frame to hicolor through its palette (lossless), so hicolor images can be drawn on it.
+    pub fn to_hicolor(&mut self) {
+        if !self.hicolor {
+            for p in &mut self.pixels {
+                *p = rgb555(self.palette[*p as usize & 255]);
+            }
+            self.hicolor = true;
+        }
+    }
+
     /// Draws an 8-bit (palette index) image in either mode: through the palette in hicolor.
     pub fn blit_idx(&mut self, img: &Image, x: i32, y: i32) {
         if !self.hicolor {
