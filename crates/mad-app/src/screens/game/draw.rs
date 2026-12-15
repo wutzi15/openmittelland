@@ -392,6 +392,13 @@ impl Game {
                     f.blit(&assets.icon(0x1B9)[0], 20, 40);
                 }
             });
+            // ours (Extras "Spielstand-Vorschau"): the slot under the pointer, or the one being named, in the list's
+            // empty right part (the slot names end before it)
+            if let Popup::Choice { menu: Some(Menu::Save | Menu::Load), rect: [x, y, w, h], .. } = *p
+                && let Some(Some(pv)) = hover.first().and_then(|&k| self.previews.get(k))
+            {
+                crate::preview::draw(frame, assets, pv, [x + w - crate::preview::COL_W - 8, y + 56, h - 64]);
+            }
             if let Popup::Choice { gems: true, items, acts, .. } = p {
                 // measured: the gem sits 21 px left of the choice text, centred on its row
                 let w2 = p.window(assets, &[]).unwrap();

@@ -1370,6 +1370,7 @@ dependencies = [
  "getrandom 0.4.4",
  "if-addrs",
  "igd-next",
+ "libc",
  "lz4_flex",
  "mad-assets",
  "mad-sim",

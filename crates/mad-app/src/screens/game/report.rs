@@ -168,14 +168,14 @@ impl Game {
         let mut failed = None;
         if ev.iter().any(|e| matches!(e, SimEvent::YearEnd { .. })) {
             // formats.md §3.2: slot 5 is the autosave ("letztes Spiel").
-            let mut r = assets.write_save(5, &self.st.to_game_dat()).map(drop).and_then(|()| self.store_config(assets));
+            let mut r = self.with_preview(assets, assets.write_save(5, &self.st.to_game_dat())).map(drop).and_then(|()| self.store_config(assets));
             // ours: the rolling history every n years (Extras), under HISTORY/<year>.DAT
             let (every, keep) = {
                 let p = assets.prefs.borrow();
                 (p.autosave_years as u16, p.history as usize)
             };
             if every > 0 && self.st.year.is_multiple_of(every) {
-                r = r.and_then(|()| assets.write_history(self.st.year, &self.st.to_game_dat(), keep).map(drop));
+                r = r.and_then(|()| self.with_preview(assets, assets.write_history(self.st.year, &self.st.to_game_dat(), keep)).map(drop));
             }
             failed = r.err();
         }

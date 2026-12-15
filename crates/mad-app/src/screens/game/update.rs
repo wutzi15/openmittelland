@@ -624,6 +624,11 @@ impl Screen for Game {
 
     fn draw(&self, frame: &mut Frame, assets: &Assets, mouse: (i32, i32)) -> Option<Cursor> {
         let c = self.draw_screen(frame, assets, mouse);
+        // ours (Extras "Spielstand-Vorschau"): the picture a save shows, without windows, tooltips and the
+        // Spieloptionen room every save is made from
+        if self.popups.is_empty() && self.room != Some(Room::Optionen) && assets.prefs.borrow().save_preview {
+            *self.view.borrow_mut() = Some(crate::preview::thumb(frame));
+        }
         if self.room == Some(Room::Handel) && self.branch.is_none() && self.popups.is_empty() && assets.prefs.borrow().sell_all {
             // gold lettering on the sea, like the game's own hover labels
             let src = [b"$g$L".as_slice(), &t(assets.prefs.borrow().tr("Verkaufen", "Sell all"))].concat();

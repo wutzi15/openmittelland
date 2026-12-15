@@ -195,6 +195,7 @@ pub(super) enum Pref {
     Look,
     Speed,
     Autosave,
+    SavePreview,
     Undo,
     Tooltips,
     Shortcuts,

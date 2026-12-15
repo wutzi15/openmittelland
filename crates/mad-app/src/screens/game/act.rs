@@ -526,6 +526,7 @@ impl Game {
                             Pref::Speed => p.speed = p.speed % 4 + 1,
                             Pref::Autosave => p.autosave_years = match p.autosave_years { 0 => 1, 1 => 5, 5 => 10, _ => 0 },
                             Pref::Undo => p.undo ^= true,
+                            Pref::SavePreview => p.save_preview ^= true,
                             // Aus, Ein (box at the pointer), Zeile (line at the bottom)
                             Pref::Tooltips => (p.tooltips, p.tip_line) = match (p.tooltips, p.tip_line) {
                                 (false, _) => (true, false),
@@ -592,7 +593,7 @@ impl Game {
                 (self.save_edit, self.entry) = (Some(k), TextEntry { buf: vec![], max: 30 });
                 self.open(ctx.assets, Menu::Save);
             }
-            Action::Save(k) => match ctx.assets.write_save(k, &self.st.to_game_dat()) {
+            Action::Save(k) => match self.with_preview(ctx.assets, ctx.assets.write_save(k, &self.st.to_game_dat())) {
                 Ok(p) => {
                     eprintln!("saved {}", p.display());
                     if let Err(e) = self.store_config(ctx.assets) {

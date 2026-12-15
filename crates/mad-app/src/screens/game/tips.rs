@@ -66,6 +66,7 @@ fn pref_tip(k: Pref) -> (&'static str, &'static str) {
         Pref::Tooltips => ("Hinweise\nZeigt nach kurzem Verweilen, was ein Klick\nbewirkt: Ein als Kasten, Zeile am Bildrand.", "Tooltips\nAfter a short rest, what a click does:\nOn as a box, Line at the screen bottom."),
         Pref::Shortcuts => ("Tasten\nKontor-Tasten zu allen Räumen, Leertaste\nbeendet die Runde. ? zeigt alle Tasten.", "Shortcuts\nKontor keys to every room, Space ends\nthe turn. ? lists all keys."),
         Pref::Autosave => ("Autosave\nSpeichert alle 1, 5 oder 10 Jahre in den\nVerlauf (Spiel laden, Verlauf...).", "Autosave\nSaves every 1, 5 or 10 years into the\nhistory (Load game, History...)."),
+        Pref::SavePreview => ("Spielstand-Vorschau\nBeim Laden und Speichern: Bild, Jahr,\nHäuser und Zeit des Spielstands.", "Save previews\nWhen loading and saving: picture, year,\nhouses and time of each save."),
         Pref::Undo => ("Rückgängig\nTaste U nimmt die letzte Runde einmal\nzurück. Danach wird neu gewürfelt.", "Undo\nKey U takes the last turn back once.\nThe dice are rolled anew."),
         Pref::SeedChoice => ("Spielnummer wählen\nNeues Spiel: Zufall, Tagesspiel oder eine\nNummer. Gleiche Nummer, gleiche Welt.", "Choose game number\nNew game: random, daily game or a number.\nSame number, same world."),
         Pref::Network => ("Netzwerkspiel\nDas Startmenü bietet an, ein Spiel im Netz\nzu eröffnen oder einem beizutreten.", "Network game\nThe start menu offers to host a game on\nthe network or to join one."),

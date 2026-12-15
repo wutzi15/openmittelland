@@ -207,14 +207,14 @@ impl Assets {
     /// Writes slot n into [`Self::user_saves`]. Refuses any directory inside the original data tree
     /// (the install root's grandparent covers both `disk/MITTELL` and `install/MITTELL`).
     pub fn write_save(&self, slot: u8, data: &[u8]) -> std::io::Result<PathBuf> {
-        self.write_user(&format!("GAME{slot}.DAT"), data)
+        self.write_user(&format!("GAME{slot}.DAT"), data).inspect(|p| drop_preview(p))
     }
 
     /// Ours: the rolling history, `HISTORY/<year>.DAT` under [`Self::user_saves`] in the GAMEn.DAT format; only the
     /// newest `keep` files stay.
     pub fn write_history(&self, year: u16, data: &[u8], keep: usize) -> std::io::Result<PathBuf> {
         std::fs::create_dir_all(self.history_dir())?;
-        let p = self.write_user(&format!("HISTORY/{year}.DAT"), data)?;
+        let p = self.write_user(&format!("HISTORY/{year}.DAT"), data).inspect(|p| drop_preview(p))?;
         prune_history(&self.history_dir(), keep);
         Ok(p)
     }
@@ -261,6 +261,12 @@ fn guarded_tree(install: &std::path::Path) -> &std::path::Path {
     if shipped { install.ancestors().nth(2).filter(|t| t.parent().is_some()).unwrap_or(install) } else { install }
 }
 
+/// Removes the Extras preview of a save just written or deleted, so that none is ever stale; the caller writes a
+/// fresh one with the option on.
+fn drop_preview(save: &std::path::Path) {
+    let _ = std::fs::remove_file(crate::preview::sidecar(save));
+}
+
 /// The years with a history save in `dir`, newest first.
 pub fn history_years(dir: &std::path::Path) -> Vec<u16> {
     let mut years: Vec<u16> = std::fs::read_dir(dir)
@@ -276,7 +282,9 @@ pub fn history_years(dir: &std::path::Path) -> Vec<u16> {
 /// Deletes all but the newest `keep` (at least one) history saves.
 fn prune_history(dir: &std::path::Path, keep: usize) {
     for y in history_years(dir).into_iter().skip(keep.max(1)) {
-        let _ = std::fs::remove_file(dir.join(format!("{y}.DAT")));
+        let p = dir.join(format!("{y}.DAT"));
+        let _ = std::fs::remove_file(&p);
+        drop_preview(&p);
     }
 }
 

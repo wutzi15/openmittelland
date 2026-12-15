@@ -535,6 +535,10 @@ pub struct Game {
     pub(super) seed: Option<u32>,
     /// Ours: why the MIDI music option plays the soundtrack (`Audio::midi_problem`), shown on the Extras page.
     midi_problem: Option<Option<String>>,
+    /// Ours (Extras "Spielstand-Vorschau"): the last picture seen outside Spieloptionen, shrunk for a save's preview.
+    view: std::cell::RefCell<Option<Vec<u8>>>,
+    /// Ours: the open save or load menu's slot previews (Extras "Spielstand-Vorschau").
+    previews: Vec<Option<crate::preview::Preview>>,
     tables: Tables,
     branch: Option<usize>,
     room: Option<Room>,
@@ -862,6 +866,8 @@ impl Game {
             undo: None,
             seed: None,
             midi_problem: None,
+            view: Default::default(),
+            previews: vec![],
             tables,
             branch: None,
             room: None,
@@ -1222,9 +1228,24 @@ impl Game {
 
     /// Ours: the slot-5 autosave and CONFIG.DAT, as `Spiel beenden` and closing the window leave the game.
     fn save_on_exit(&self, assets: &Assets) {
-        if let Err(e) = assets.write_save(5, &self.st.to_game_dat()).map(drop).and_then(|()| self.store_config(assets)) {
+        if let Err(e) = self.with_preview(assets, assets.write_save(5, &self.st.to_game_dat())).map(drop).and_then(|()| self.store_config(assets)) {
             eprintln!("autosave: {e}");
         }
+    }
+
+    /// Ours (Extras "Spielstand-Vorschau"): with the option on, the preview next to a save just written. A preview
+    /// that cannot be written is only logged: the save itself stands.
+    fn with_preview(&self, assets: &Assets, save: std::io::Result<std::path::PathBuf>) -> std::io::Result<std::path::PathBuf> {
+        if let Ok(p) = &save
+            && assets.prefs.borrow().save_preview
+        {
+            let blank = vec![0; crate::preview::TW * crate::preview::TH * 3];
+            let view = self.view.borrow();
+            if let Err(e) = crate::preview::write(p, &self.st, view.as_deref().unwrap_or(&blank), crate::preview::now()) {
+                eprintln!("preview {}: {e}", p.display());
+            }
+        }
+        save
     }
 
     /// `%kN<n>` of docs/re/rules-12 §1.5: case `k` (1 nominative .. 4 accusative), form `n` 0..6.

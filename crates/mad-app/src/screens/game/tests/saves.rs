@@ -344,3 +344,85 @@ fn real_close_load_inert() {
     assert!(matches!(g.act(Action::Inert, &mut ctx), Next::Stay) && g.popups.len() == 1);
     std::fs::remove_dir_all(&assets.user_saves).ok();
 }
+
+/// Ours (Extras "Spielstand-Vorschau"): off, a save leaves no sidecar; on, every save (manual, autosave, history)
+/// gets one, the save's bytes are the same, overwriting and pruning keep the sidecars in step. Screenshots of the
+/// save and load menus with the pointer on a slot.
+#[test]
+fn real_save_previews() {
+    let Some(assets) = test_assets() else { return };
+    let mut audio = crate::audio::Audio::new(false);
+    let mut ctx = ctx_for(&assets, &mut audio);
+    let ps = [mad_sim::world::HumanSetup { name: "Hinz".into(), ..mad_sim::world::HumanSetup::test(3) }, mad_sim::world::HumanSetup { name: "Kunz".into(), hotkey: b'b', ..mad_sim::world::HumanSetup::test(4) }];
+    let mut g = Game::start(&assets, State::new_game(3, 3, &ps).unwrap());
+    g.popups.clear();
+    let save = |k: u8| assets.user_saves.join(format!("GAME{k}.DAT"));
+    let side = |k: u8| crate::preview::sidecar(&save(k));
+    let mut frame = crate::gfx::Frame::new(assets.palette);
+    g.draw(&mut frame, &assets, (320, 240));
+    assert!(g.view.borrow().is_none(), "a picture kept with the option off");
+    g.act(Action::Save(1), &mut ctx);
+    let off = std::fs::read(save(1)).unwrap();
+    assert!(!side(1).exists(), "a sidecar with the option off");
+    g.open(&assets, Menu::Load);
+    assert!(g.previews.is_empty());
+    g.popups.clear();
+
+    assets.prefs.borrow_mut().save_preview = true;
+    g.draw(&mut frame, &assets, (320, 240));
+    assert!(g.view.borrow().is_some());
+    // the Spieloptionen room is not what a save shows
+    g.room = Some(Room::Optionen);
+    *g.view.borrow_mut() = None;
+    g.draw(&mut frame, &assets, (320, 240));
+    assert!(g.view.borrow().is_none());
+    g.room = None;
+    g.draw(&mut frame, &assets, (320, 240));
+    g.popups.clear();
+    // slot 4 with a long typed name, cut beside the preview
+    std::fs::write(assets.user_saves.join("GAME3.NAM"), b"Mein allerallerl\x84ngster Stand").unwrap();
+    for k in [1, 2, 3] {
+        g.act(Action::Save(k), &mut ctx);
+        g.popups.clear();
+    }
+    assert_eq!(std::fs::read(save(1)).unwrap(), off, "the save's bytes changed with the option on");
+    let p = crate::preview::read(&save(1)).unwrap();
+    assert_eq!((p.year, p.houses.as_slice()), (1600, &["Hinz".to_string(), "Kunz".to_string()][..]));
+    assert!(p.saved.is_some() && p.thumb.as_deref() == g.view.borrow().as_deref());
+    // the menus: slot 2 under the pointer
+    for (m, name) in [(Menu::Save, "preview_save"), (Menu::Load, "preview_load")] {
+        g.open(&assets, m);
+        assert_eq!(g.previews.len(), 5);
+        assert!(g.previews[1].is_some() && g.previews[0].is_none());
+        let r = g.popups.front().unwrap().window(&assets, &[]).unwrap().item_rect(1);
+        shot_at(&g, &assets, name, (r.x + 40, r.y + 4));
+        g.popups.clear();
+    }
+    // a slot being named shows its preview too
+    g.act(Action::SaveName(2), &mut ctx);
+    g.entry.buf = b"Neuer Name".to_vec();
+    g.reopen(&assets, Menu::Save);
+    shot_at(&g, &assets, "preview_naming", (630, 470));
+    g.popups.clear();
+    g.save_edit = None;
+    // overwritten with the option off: the old sidecar goes
+    assets.prefs.borrow_mut().save_preview = false;
+    g.act(Action::Save(2), &mut ctx);
+    g.popups.clear();
+    assert!(!side(2).exists() && side(1).exists());
+    // the year-end autosave and the history save
+    {
+        let mut p = assets.prefs.borrow_mut();
+        (p.save_preview, p.autosave_years, p.history) = (true, 1, 1);
+    }
+    for y in [1601, 1602] {
+        g.st.year = y;
+        g.report(&assets, vec![SimEvent::YearEnd { year: y - 1 }], vec![]);
+        g.popups.clear();
+    }
+    assert!(side(5).exists());
+    let hist = |y: u16| crate::preview::sidecar(&assets.history_dir().join(format!("{y}.DAT")));
+    assert!(hist(1602).exists() && !hist(1601).exists(), "the pruned history save's sidecar stayed");
+    assert_eq!(crate::preview::read(&assets.history_dir().join("1602.DAT")).unwrap().year, 1602);
+    std::fs::remove_dir_all(&assets.user_saves).ok();
+}

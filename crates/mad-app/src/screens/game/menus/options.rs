@@ -28,12 +28,21 @@ impl Game {
                     let label = if save && self.save_edit == Some(k) { self.entry.buf.clone() } else { label.unwrap_or(b"^ Leer _".to_vec()) };
                     // the row is clickable across the window (live A/B: the hover lights it with the pointer far right)
                     let mut label = label;
+                    // ours: beside the preview (Extras "Spielstand-Vorschau") a long name is cut
+                    if assets.prefs.borrow().save_preview && !(save && self.save_edit == Some(k)) {
+                        label = crate::preview::fit(assets, label, crate::preview::NAME_W);
+                    }
                     let pad = (90usize).saturating_sub(label.len());
                     if !(save && self.save_edit == Some(k)) {
                         label.extend(std::iter::repeat_n(b' ', pad));
                     }
                     f.raw(b"$L$7>").txt(&format!("{}.", k + 1)).item(label, a).raw(b"$N");
                 }
+                // ours (Extras "Spielstand-Vorschau"): the slots' previews, drawn in the list for the slot under the pointer
+                self.previews = match assets.prefs.borrow().save_preview {
+                    true => (0..5u8).map(|k| crate::preview::read(&if save { assets.user_saves.join(format!("GAME{k}.DAT")) } else { assets.save_path(k) })).collect(),
+                    false => vec![],
+                };
                 (x, w) = (20, 600);
             }
             Menu::Options => {
@@ -119,6 +128,8 @@ impl Game {
                         (tr("Wettbewerbsnamen:", "Contest names:"), on(p.contest_names), ContestNames),
                         // no house rule, but the first page is full
                         (tr("Netzwerkspiel:", "Network game:"), on(p.network), Network),
+                        // no house rule either, the helpers page is full
+                        (tr("Spielstand-Vorschau:", "Save previews:"), on(p.save_preview), SavePreview),
                     ]
                 };
                 let title = [tr("Extras", "Extras"), tr("Extras: Hilfen", "Extras: helpers"), tr("Extras: Hausregeln", "Extras: house rules")][page as usize % 3].clone();

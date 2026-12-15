@@ -56,6 +56,8 @@ pub struct Prefs {
     pub autosave_years: u8,
     /// Number of rolling history saves kept.
     pub history: u8,
+    /// "Spielstand-Vorschau": a thumbnail, the year, the houses and the time beside the save slots (`preview.rs`).
+    pub save_preview: bool,
     /// "Rückgängig": the turn end can be taken back once.
     pub undo: bool,
     pub tooltips: bool,
@@ -132,6 +134,7 @@ impl Default for Prefs {
             speed: 1,
             autosave_years: 0,
             history: 10,
+            save_preview: false,
             undo: false,
             tooltips: false,
             tip_line: false,
@@ -184,6 +187,7 @@ impl Prefs {
                 "speed" => p.speed = n.clamp(1, 4),
                 "autosave_years" => p.autosave_years = n,
                 "history" => p.history = n.max(1),
+                "save_preview" => p.save_preview = b,
                 "undo" => p.undo = b,
                 "tooltips" => p.tooltips = b,
                 "tip_line" => p.tip_line = b,
@@ -226,7 +230,7 @@ impl Prefs {
 
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         let b = |v: bool| if v { 1 } else { 0 };
-        let s = format!(
+        let mut s = format!(
             "fullscreen={}\ninteger_scale={}\nspeed={}\nautosave_years={}\nhistory={}\nundo={}\ntooltips={}\nshortcuts={}\nwarnings={}\nlang={}\nproduction_help={}\ndebt_mercy={}\nmore_workers={}\nseed_choice={}\nsell_all={}\nledger={}\nprice_table={}\nevent_log={}\norder_copy={}\nconfirmations={}\noffice_info={}\nskip_trial={}\nskip_lot={}\ncontest_names={}\ntip_line={}\nauto_heir={}\nslippage={}\nrival_traders={}\nlate_sinks={}\nauto_repair={}\nreactivate={}\ncost_guard={}\nloan_summary={}\nreport_header={}\nmidi_music={}\nlook={}\nnetwork={}\nnet_port={}\nnet_upnp={}\nnet_last_join={}\n",
             b(self.fullscreen),
             b(self.integer_scale),
@@ -269,6 +273,7 @@ impl Prefs {
             b(self.net_upnp),
             self.net_last_join,
         );
+        s.push_str(&format!("save_preview={}\n", b(self.save_preview)));
         std::fs::create_dir_all(dir)?;
         std::fs::write(dir.join("prefs.txt"), s)
     }
@@ -303,6 +308,17 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("prefs.txt"), "net_port=80\n").unwrap();
         assert_eq!(Prefs::load(&dir).net_port, crate::net::PORT);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn save_preview_round_trip() {
+        let dir = std::env::temp_dir().join(format!("mad-prefs-preview-{}", std::process::id()));
+        let p = Prefs { save_preview: true, ..Prefs::default() };
+        p.save(&dir).unwrap();
+        assert_eq!(Prefs::load(&dir), p);
+        Prefs::default().save(&dir).unwrap();
+        assert!(!Prefs::load(&dir).save_preview);
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -35,11 +35,24 @@ pub struct Dialog {
     text: Vec<u8>,
     items: Vec<Vec<u8>>,
     choose: Choose,
+    /// Ours (Extras "Spielstand-Vorschau"): one preview per item, drawn under the window for the item under the pointer.
+    previews: Vec<Option<crate::preview::Preview>>,
 }
 
 impl Dialog {
     pub fn new(banner: Vec<u8>, rect: [i32; 4], text: Vec<u8>, items: Vec<Vec<u8>>, choose: impl FnMut(Option<usize>, &mut Ctx) -> Next + 'static) -> Self {
-        Self { banner, rect, text, items, choose: Box::new(choose) }
+        Self { banner, rect, text, items, choose: Box::new(choose), previews: vec![] }
+    }
+
+    /// With Extras "Spielstand-Vorschau" on: the saves' previews (`saves[k]` for item k), the list narrowed to
+    /// [`PREVIEW_LIST`] with the preview window right of it.
+    fn with_previews(mut self, assets: &Assets, saves: &[std::path::PathBuf]) -> Self {
+        if assets.prefs.borrow().save_preview {
+            self.previews = saves.iter().map(|p| crate::preview::read(p)).collect();
+            self.rect = PREVIEW_LIST;
+            self.items = std::mem::take(&mut self.items).into_iter().map(|l| crate::preview::fit(assets, l, crate::preview::NAME_W)).collect();
+        }
+        self
     }
 
     fn window(&self, assets: &Assets, lit: &[usize]) -> Window {
@@ -68,6 +81,14 @@ impl Screen for Dialog {
         backdrop(frame, assets, &self.banner, &[]);
         let hover: Vec<usize> = self.window(assets, &[]).item_at(mouse).into_iter().collect();
         self.window(assets, &hover).draw(frame, assets);
+        if !self.previews.is_empty() {
+            let [x, y, w, h] = self.rect;
+            let px = x + w + 10;
+            super::draw_window(frame, assets, [px, y, 620 - px, h]);
+            if let Some(Some(p)) = hover.first().and_then(|&k| self.previews.get(k)) {
+                crate::preview::draw(frame, assets, p, [px + (620 - px - crate::preview::COL_W) / 2, y + 4, h - 8]);
+            }
+        }
         Some(Cursor::Arrow)
     }
 }
@@ -249,6 +270,8 @@ const LOAD_BOX: [i32; 4] = [20, 140, 600, 200];
 /// Ours: the history list, taller for its rows.
 const HISTORY_BOX: [i32; 4] = [20, 100, 600, 280];
 const HISTORY_ROWS: usize = 8;
+/// Ours (Extras "Spielstand-Vorschau"): the load and history lists, the preview window right of them.
+const PREVIEW_LIST: [i32; 4] = [20, 100, 370, 280];
 
 fn load_dialog(assets: &Assets) -> Box<dyn Screen> {
     let labels: Vec<Option<Vec<u8>>> = (0..5).map(|k| slot_label(assets, k)).collect();
@@ -263,12 +286,14 @@ fn load_dialog(assets: &Assets) -> Box<dyn Screen> {
         items.push(cp(assets.prefs.borrow().tr("Verlauf...", "History...")));
         usable.push(true);
     }
-    Box::new(Dialog::new(assets.text(addr::TITLE), LOAD_BOX, text, items, move |k, ctx| match k {
+    let saves: Vec<_> = (0..5).map(|k| assets.save_path(k)).collect();
+    let dialog = Dialog::new(assets.text(addr::TITLE), LOAD_BOX, text, items, move |k, ctx| match k {
         Some(5) => Next::Go(history_dialog(ctx.assets)),
         Some(k) if usable[k] => Next::Go(load_game(ctx.assets, k as u8, None)),
         Some(_) => Next::Stay,
         None => Next::Go(main_menu_screen(ctx.assets)),
-    }))
+    });
+    Box::new(dialog.with_previews(assets, &saves))
 }
 
 /// Ours: the newest history saves (`HISTORY/<year>.DAT`), newest first.
@@ -281,10 +306,12 @@ fn history_dialog(assets: &Assets) -> Box<dyn Screen> {
         save_label(&dir.join(format!("{y}.DAT"))).unwrap_or_else(|| cp(&format!("Anno {y}")))
     });
     let items = items.collect();
-    Box::new(Dialog::new(assets.text(addr::TITLE), HISTORY_BOX, text, items, move |k, ctx| match k {
+    let saves: Vec<_> = years.iter().map(|y| dir.join(format!("{y}.DAT"))).collect();
+    let dialog = Dialog::new(assets.text(addr::TITLE), HISTORY_BOX, text, items, move |k, ctx| match k {
         Some(k) => Next::Go(load_path(ctx.assets, &dir.join(format!("{}.DAT", years[k])), None)),
         None => Next::Go(load_dialog(ctx.assets)),
-    }))
+    });
+    Box::new(dialog.with_previews(assets, &saves))
 }
 
 /// Loads a `GAMEn.DAT` (this app's, else the original's) into the sim and opens the Kontor.
@@ -361,6 +388,68 @@ mod tests {
         let years = crate::assets::history_years(&assets.history_dir());
         assert_eq!(years[0], 1611);
         assert!(save_label(&assets.history_dir().join("1611.DAT")).unwrap().starts_with(b"Anno 1611"));
+        std::fs::remove_dir_all(&assets.user_saves).unwrap();
+    }
+
+    /// Ours (Extras "Spielstand-Vorschau"): the start menu's load and history lists with a slot under the pointer; a
+    /// save without a sidecar shows its year and houses.
+    #[test]
+    fn real_preview_dialogs() {
+        let Some(assets) = crate::screens::game::tests::test_assets() else { return };
+        let ps = [mad_sim::world::HumanSetup { name: "Hinz".into(), ..mad_sim::world::HumanSetup::test(3) }, mad_sim::world::HumanSetup { name: "Kunz".into(), hotkey: b'b', ..mad_sim::world::HumanSetup::test(4) }];
+        let st = mad_sim::State::new_game(4, 3, &ps).unwrap();
+        let thumb = crate::preview::thumb(&crate::screens::game::tests::kontor_frame(&assets, st.clone()));
+        for k in [0, 2] {
+            let p = assets.write_save(k, &st.to_game_dat()).unwrap();
+            if k == 0 {
+                crate::preview::write(&p, &st, &thumb, crate::preview::now()).unwrap();
+            }
+        }
+        // six players with long names: the names that do not fit are counted
+        let six: Vec<_> = ["Bartholomäus", "Konstantinus", "Friederike", "Maximiliane", "Sebastianus", "Walburga"]
+            .iter()
+            .enumerate()
+            .map(|(k, n)| mad_sim::world::HumanSetup { name: (*n).into(), hotkey: b'a' + k as u8, colour: k as u8, ..mad_sim::world::HumanSetup::test(k as u8 + 1) })
+            .collect();
+        let big = mad_sim::State::new_game(4, 3, &six).unwrap();
+        let p = assets.write_save(3, &big.to_game_dat()).unwrap();
+        crate::preview::write(&p, &big, &thumb, crate::preview::now()).unwrap();
+        for y in 1601..1606 {
+            let mut st = st.clone();
+            st.year = y;
+            let p = assets.write_history(y, &st.to_game_dat(), 20).unwrap();
+            crate::preview::write(&p, &st, &thumb, crate::preview::now()).unwrap();
+        }
+        assets.prefs.borrow_mut().autosave_years = 5;
+        let shot = |s: &dyn Screen, name: &str, at: (i32, i32)| {
+            if let Ok(dir) = std::env::var("MAD_SHOT_DIR") {
+                let mut frame = Frame::new(assets.palette);
+                s.draw(&mut frame, &assets, at);
+                crate::gfx::write_screenshot(&format!("{dir}/{name}.png"), &frame).unwrap();
+            }
+        };
+        let row = |d: &Dialog, k: usize| {
+            let r = d.window(&assets, &[]).item_rect(k);
+            (r.x + 40, r.y + 4)
+        };
+        let off = Dialog::new(vec![], LOAD_BOX, vec![], vec![], |_, _| Next::Stay).with_previews(&assets, &[assets.save_path(0)]);
+        assert!(off.previews.is_empty() && off.rect == LOAD_BOX);
+        assets.prefs.borrow_mut().save_preview = true;
+        let saves: Vec<_> = (0..5).map(|k| assets.save_path(k)).collect();
+        let d = Dialog::new(assets.text(addr::TITLE), LOAD_BOX, vec![], vec![], |_, _| Next::Stay).with_previews(&assets, &saves);
+        assert!(d.previews[0].as_ref().is_some_and(|p| p.thumb.is_some()));
+        assert!(d.previews[2].as_ref().is_some_and(|p| p.thumb.is_none() && p.houses == ["Hinz", "Kunz"]));
+        let load = load_dialog(&assets);
+        let list = |src: &[u8], n| Dialog::new(vec![], PREVIEW_LIST, src.to_vec(), vec![b"Anno".to_vec(); n], |_, _| Next::Stay);
+        let l = list(b"$Z$C^ Spiel Laden _$Z$C1.%m$N2.%m$N3.%m$N", 3);
+        shot(load.as_ref(), "preview_menu_load", row(&l, 0));
+        shot(load.as_ref(), "preview_menu_bare", row(&l, 2));
+        shot(load.as_ref(), "preview_menu_none", (600, 470));
+        let l4 = list(b"$Z$C^ Spiel Laden _$Z$C1.%m$N2.%m$N3.%m$N4.%m$N", 4);
+        shot(load.as_ref(), "preview_menu_six", row(&l4, 3));
+        assert_eq!(crate::preview::read(&assets.save_path(3)).unwrap().houses.len(), 6);
+        let hist = history_dialog(&assets);
+        shot(hist.as_ref(), "preview_menu_history", row(&list(b"$Z$C^ Verlauf _$Z$C%m$N%m$N", 2), 1));
         std::fs::remove_dir_all(&assets.user_saves).unwrap();
     }
 }

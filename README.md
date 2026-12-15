@@ -69,6 +69,7 @@ OpenMittelland adds optional features the original does not have. All are off by
 | | Aufträge reaktivieren | | a confirmed order that became impossible is confirmed again once possible |
 | | Wettbewerbsnamen | | names for the newspaper contest's unnamed disciplines |
 | | Netzwerkspiel | | hot seat over the network or the internet (on this page for room; it changes no rule) |
+| | Spielstand-Vorschau | | a picture, the year, the houses and the time beside the save slots (on this page for room; it changes no rule) |
 
 The keys work in the Kontor (some also on the Handel map or the branch screen) and only while their option is on.
 
@@ -100,6 +101,7 @@ The keys work in the Kontor (some also on the Handel map or the branch screen) a
 - **Aufträge kopieren.** On a branch screen `C` copies its four order slots, `E` pastes them into the branch you are looking at. The game checks each order at the new place; an order that is impossible there shows as impossible. Confirmed orders already carry over to the next year by themselves.
 - **Amtsinfo.** In the bribery office trees (gold display → map → a city, county, the principality or the church level), rest the pointer on an office. The box shows who holds it (a held seat frees up only by dismissal, death or promotion) or that it is filled at the year end; who appoints it and your favour with each of them (Vogt and Regent are drawn by lot; someone who blackmails an elector votes in his place); the applicants, or, if nobody applied, that three random eligible persons and the players' rivals stand, and that the seat stays empty one more year if you are eligible; whether you are eligible or have applied; and each elector's current favourite with the likely winner. The forecast uses the game's own voting rule but today's favours: the year end changes favours, dismisses and replaces people before the vote, and a rival's score gets a random 0 to 19 on top.
 - **Sicherheitsfragen.** A Ja/Nein question before bribes, denunciations, blackmail, hiring spies, dismissing troops and selling a castle. Saboteurs and selling a branch or residence already ask in the original.
+- **Spielstand-Vorschau** (on the Hausregeln page for room). The save and load windows, in the game and in the start menu ("Spiel laden", "Verlauf..."), show for the slot under the pointer a small picture of the screen at saving time, the year, the human players and the date and time it was saved. The picture is the last view outside Spieloptionen, without windows. Every save written while the option is on (your own, the year-end autosave and the history saves) gets a file `<save>.png` next to it, for example `GAME1.DAT.png`: a 160×120 picture whose text chunk holds the year, the time and the names. The save itself does not change and still loads in the original. A save without that file (older saves, the original's) shows its year and players without a picture. Saving over a slot with the option off removes the old picture, so none is ever out of date. Long slot names are cut to leave room for the preview.
 
 #### House rules
 

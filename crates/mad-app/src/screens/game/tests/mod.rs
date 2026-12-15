@@ -21,6 +21,15 @@ pub(crate) fn test_assets() -> Option<Assets> {
     Some(a)
 }
 
+/// The Kontor of `st` with no window open.
+pub(crate) fn kontor_frame(assets: &Assets, st: State) -> crate::gfx::Frame {
+    let mut g = Game::start(assets, st);
+    g.popups.clear();
+    let mut frame = crate::gfx::Frame::new(assets.palette);
+    g.draw(&mut frame, assets, (320, 240));
+    frame
+}
+
 pub(super) fn ctx_for<'a>(assets: &'a Assets, audio: &'a mut crate::audio::Audio) -> Ctx<'a> {
     Ctx { assets, audio, music_dir: None }
 }

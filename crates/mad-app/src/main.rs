@@ -16,6 +16,7 @@ mod input;
 mod midi;
 mod net;
 mod prefs;
+mod preview;
 mod screens;
 mod setup;
 mod text;
