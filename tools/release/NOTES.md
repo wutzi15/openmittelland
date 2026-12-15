@@ -1,21 +1,17 @@
-## What's new in 0.4.1
+## What's new in 0.4.2
 
-- **Network game:** join codes are now 16 digits in groups of four, e.g. `8268-6475-4881-1714`. Letter codes were easy to misread in the game's Fraktur font; old letter codes are still accepted. The host shows the code on its own line.
-- **MIDI music:** the Extras page says when "Musik: Original (MIDI)" has no usable SoundFont (not found, or it failed to load) and the soundtrack plays instead.
-- **Closer to the original:**
-  - Auctions: where a goods lot goes and who receives the money.
-  - Tribute and feast records at year end.
-  - Guest and favour draws at feasts.
-- **Live checks against the original:**
-  - The start menu ignores right click and Escape.
-  - Only Escape skips a film.
-  - "Nächster Spieler" shows the wait cursor.
-  - Wage percentages show the plus/minus pointer and light up when hovered.
-  - The "Neuer Spieler" refusal fits its box.
-- The licence file names every MPL-2.0 library.
+Checked against the original:
+- **Wedding:** the title certificate and the bill now come before the church. The certificate shows the old title. The vows and other texts address a person by first name alone. Menu text inside a caption sits where the original puts it. Without a canon, the priest goes straight to his question.
+- **Kreditbuch:** without loans it shows the wait cursor, as in the original.
+- **Neuer Spieler:** the "no free start city" refusal appears in the right box.
+- **Game over:** after Aufgeben the closing words behave as in the original (a right click clears them, a click on the picture starts the credits). The closing scene no longer plays twice.
+- **Intro:** the last sound slot plays quieter, as in the original.
+
+Also updated libraries and build tools.
 
 ## Recently
 
+- **0.4.1**: 16-digit join codes, a notice when the MIDI SoundFont is missing, auction and feast rules, fixes from live checks.
 - **0.4.0**: network game over a local network or the internet, original MIDI music, picture scaling modes (MMPX), year ends byte-identical with the original in all but one comparable year.
 - **0.3.0**: more Extras (house rules Erbfolge, Marktsättigung, Handelnde Konkurrenz, Stiftungen; Kostenwarnung, Kreditübersicht, Bericht mit Namen); a hardened simulation; many fixes.
 - **0.2.0**: Extras (game speed, skipping, tooltips, debt warnings, production helper, price table, chronicle, house rules); a year end byte-exact with the original.
