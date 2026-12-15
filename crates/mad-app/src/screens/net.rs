@@ -9,8 +9,8 @@ use crate::{
     audio::Sound,
     gfx::{Frame, rgb555},
     input::{Cursor, Event, Input, Key, cp437},
-    net::{Client, Ctl, Host, Note, PORT},
-
+    net::{Client, Ctl, Host, Note, Upnp},
+    prefs::Prefs,
     text,
 };
 use std::{cell::RefCell, sync::mpsc::Receiver};
@@ -19,6 +19,7 @@ use std::{cell::RefCell, sync::mpsc::Receiver};
 const FRAME_MS: u32 = 30;
 
 const BOX: [i32; 4] = [100, 140, 440, 200];
+const SETTINGS_BOX: [i32; 4] = [60, 90, 520, 360];
 const NOTE_MS: u32 = 5000;
 
 /// Markup of ours to the font's bytes.
@@ -50,26 +51,35 @@ fn strip(frame: &mut Frame, assets: &Assets, s: &str) {
     text::draw(frame, &assets.font, &laid, -2, y - 2);
 }
 
-/// "Netzwerkspiel" of the start menu: host a game or join one.
+/// The start menu's text and items.
+fn menu_parts(p: &Prefs) -> (Vec<u8>, Vec<Vec<u8>>) {
+    let text = cp(&format!("$Z$C^ {} _$Z$C%m$N%m$N%m$N", p.tr("Netzwerkspiel", "Network game")));
+    (text, [p.tr("Spiel eröffnen", "Host a game"), p.tr("Spiel beitreten", "Join a game"), p.tr("Einstellungen", "Settings")].map(cp).to_vec())
+}
+
+/// "Netzwerkspiel" of the start menu: host a game, join one, or the network settings.
 pub fn menu(assets: &Assets) -> Box<dyn Screen> {
-    let p = assets.prefs.borrow();
-    let text = cp(&format!("$Z$C^ {} _$Z$C%m$N%m$N", p.tr("Netzwerkspiel", "Network game")));
-    let items = vec![cp(p.tr("Spiel eröffnen", "Host a game")), cp(p.tr("Spiel beitreten", "Join a game"))];
+    let (text, items) = menu_parts(&assets.prefs.borrow());
     Box::new(menu::Dialog::new(banner(assets), BOX, text, items, |k, ctx| match k {
         Some(0) => {
             let inner = menu::main_menu(ctx);
-            Next::Go(host(ctx, PORT, inner))
+            let port = ctx.assets.prefs.borrow().net_port;
+            Next::Go(host(ctx, port, inner))
         }
-        Some(_) => Next::Go(Box::new(Join::new(String::new(), String::new(), 0b10))),
+        Some(1) => Next::Go(Box::new(Join::new(ctx.assets.prefs.borrow().net_last_join.clone(), String::new(), 0b10))),
+        Some(_) => Next::Go(Box::new(Settings::new(ctx.assets))),
         None => Next::Go(menu::main_menu(ctx)),
     }))
 }
 
-/// Starts hosting on `port` around `inner` (the start menu, or whatever `--host` starts with).
+/// Starts hosting on `port` around `inner` (the start menu, or whatever `--host` starts with); asks the router by
+/// UPnP unless the network settings say not to.
 pub fn host(ctx: &mut Ctx, port: u16, inner: Box<dyn Screen>) -> Box<dyn Screen> {
     match Host::start(port) {
         Ok(mut h) => {
-            h.open_router();
+            if ctx.assets.prefs.borrow().net_upnp {
+                h.open_router();
+            }
             let (tx, sounds) = std::sync::mpsc::channel();
             ctx.audio.tap = Some(tx);
             let mut s = NetHost::new(inner, h, sounds, ctx.assets);
@@ -101,12 +111,16 @@ impl NetHost {
     /// The addresses to join at, the join code and who is connected.
     fn hello(&mut self, assets: &Assets) {
         let h = &self.host;
-        let at = format!("{}:{}", crate::net::local_ip().unwrap_or_else(|| "?".into()), h.port);
+        let lan = crate::net::local_ip().unwrap_or_else(|| "?".into());
+        let at = format!("{lan}:{}", h.port);
         let p = assets.prefs.borrow();
+        let forward = forward(&p, h.port, &lan);
         let internet = match &h.external {
+            None if !h.asked() => format!("{} {forward}", p.tr("Internet: UPnP aus,", "Internet: UPnP off,")),
             None => p.tr("Internet: Router wird gefragt (UPnP) ...", "Internet: asking the router (UPnP) ...").to_string(),
-            Some(Ok(a)) => format!("Internet: {a} (UPnP)"),
-            Some(Err(_)) => format!("{} {}", p.tr("Internet: kein UPnP, im Router TCP-Port weiterleiten:", "Internet: no UPnP, forward TCP port on the router:"), h.port),
+            Some(Upnp::Open(a)) => format!("Internet: {a} (UPnP)"),
+            Some(Upnp::Silent) => format!("{} {forward}", p.tr("Internet: Router antwortet nicht auf UPnP,", "Internet: the router does not answer UPnP,")),
+            Some(Upnp::Error(e)) => format!("Internet: UPnP {} ({}), {forward}", p.tr("Fehler", "error"), short(e)),
         };
         self.note = (
             format!("{} {at}\nCode: {}\n{internet}\n{} {}. F8 {}.", p.tr("Netzwerkspiel unter", "Network game at"), h.code, h.clients(), p.tr("verbunden", "connected"), p.tr("trennt den Spieler am Zug", "drops the player in turn")),
@@ -236,7 +250,15 @@ impl Join {
     fn connect(&mut self, assets: &Assets) -> Next {
         let [addr, code] = self.typed.each_ref().map(|t| String::from_utf8_lossy(t).into_owned());
         match Client::connect(&addr, self.seats, &code) {
-            Ok(c) => Next::Go(Box::new(NetClient::new(c, addr, code, assets))),
+            Ok(c) => {
+                let mut p = assets.prefs.borrow_mut();
+                if p.net_last_join != addr {
+                    p.net_last_join = addr.clone();
+                    let _ = p.save(&assets.user_saves);
+                }
+                drop(p);
+                Next::Go(Box::new(NetClient::new(c, addr, code, assets)))
+            }
             Err(e) => {
                 self.err = Some(e);
                 Next::Stay
@@ -272,6 +294,140 @@ impl Screen for Join {
         let w = self.window(assets, hover);
         w.draw(frame, assets);
         let it = w.item_rect(self.field);
+        text::draw_caret(frame, &assets.font, it.x + it.w, it.y);
+        Some(Cursor::Arrow)
+    }
+}
+
+/// A router's error, cut to fit a line.
+fn short(e: &str) -> String {
+    e.chars().take(40).collect()
+}
+
+/// "TCP-Port N an <lan> weiterleiten".
+fn forward(p: &Prefs, port: u16, lan: &str) -> String {
+    if p.lang == crate::prefs::Lang::En { format!("forward TCP port {port} to {lan}") } else { format!("TCP-Port {port} an {lan} weiterleiten") }
+}
+
+/// What "Router prüfen" found, in plain words; `lan` is the address to forward to.
+fn router_text(p: &Prefs, r: &Upnp, port: u16, lan: &str) -> String {
+    match r {
+        Upnp::Open(a) => format!("{} {a}. {}", p.tr("UPnP geht. Aus dem Internet:", "UPnP works. From the internet:"), p.tr("Die Test-Weiterleitung ist wieder entfernt.", "The test mapping is removed again.")),
+        Upnp::Silent => format!("{} {}.", p.tr("Der Router antwortet nicht auf UPnP. Im Router UPnP einschalten oder", "The router does not answer UPnP. Switch UPnP on in the router or"), forward(p, port, lan)),
+        Upnp::Error(e) => format!("{} {}", p.tr("Der Router meldet einen Fehler:", "The router reports an error:"), short(e)),
+    }
+}
+
+/// Network settings ("Einstellungen" of the network menu): the port, UPnP on or off, this machine's addresses, and a
+/// check of the router. Every change is saved to prefs.txt at once.
+pub struct Settings {
+    /// The port as typed (the pref changes only while it is valid).
+    port: Vec<u8>,
+    ips: Vec<String>,
+    /// The one `local_ip` picks (the host's "join at" line and the forwarding target).
+    lan: String,
+    check: Option<Receiver<Upnp>>,
+    /// The last check's result, or a save error.
+    said: Option<String>,
+}
+
+impl Settings {
+    pub fn new(assets: &Assets) -> Self {
+        let port = assets.prefs.borrow().net_port.to_string().into_bytes();
+        Self { port, ips: crate::net::lan_ips(), lan: crate::net::local_ip().unwrap_or_else(|| "?".into()), check: None, said: None }
+    }
+
+    fn typed_port(&self) -> Option<u16> {
+        std::str::from_utf8(&self.port).ok()?.parse().ok().filter(|&n| n >= 1024)
+    }
+
+    /// Items: 0 the port, 1 UPnP, 2 check the router.
+    fn window(&self, assets: &Assets, hover: Option<usize>) -> Window {
+        let p = assets.prefs.borrow();
+        let mut text = cp(&format!("$Z$C^ {} _$Z$C%m$N", p.tr("Netzwerk-Einstellungen", "Network settings")));
+        if self.typed_port().is_none() {
+            text.extend(cp("(Port 1024-65535)$N"));
+        }
+        text.extend(cp(&format!("%m$N$Z{}$N", p.tr("Adressen dieses Rechners:", "Addresses of this machine:"))));
+        for ip in &self.ips {
+            let mark = if *ip == self.lan { format!("  ({})", p.tr("Standard", "default")) } else { String::new() };
+            text.extend(esc(&format!("{ip}{mark}")));
+            text.extend(b"$N");
+        }
+        if self.ips.is_empty() {
+            text.extend(cp(&format!("{}$N", p.tr("keine", "none"))));
+        }
+        text.extend(b"$Z%m$N");
+        let said = match &self.check {
+            Some(_) => Some(p.tr("Router wird gefragt (UPnP) ...", "Asking the router (UPnP) ...").to_string()),
+            None => self.said.clone(),
+        };
+        if let Some(s) = said {
+            text.extend(b"$C");
+            text.extend(esc(&s));
+        }
+        let items = [
+            esc(&format!("Port: {}", String::from_utf8_lossy(&self.port))),
+            cp(&format!("UPnP: {}", if p.net_upnp { p.tr("Ein", "On") } else { p.tr("Aus", "Off") })),
+            cp(p.tr("Router prüfen", "Check router")),
+        ];
+        Window::new(assets, SETTINGS_BOX, &text, &items.iter().map(Vec::as_slice).collect::<Vec<_>>(), &[], &hover.into_iter().collect::<Vec<_>>())
+    }
+
+    /// Takes the typed port when it is valid, and saves.
+    fn save(&mut self, assets: &Assets) {
+        let mut p = assets.prefs.borrow_mut();
+        if let Some(n) = self.typed_port() {
+            p.net_port = n;
+        }
+        if let Err(e) = p.save(&assets.user_saves) {
+            self.said = Some(format!("prefs.txt: {e}"));
+        }
+    }
+}
+
+impl Screen for Settings {
+    fn update(&mut self, ctx: &mut Ctx, input: &Input, _: u32) -> Next {
+        if let Some(r) = self.check.as_ref().and_then(|c| c.try_recv().ok()) {
+            self.check = None;
+            self.said = Some(router_text(&ctx.assets.prefs.borrow(), &r, ctx.assets.prefs.borrow().net_port, &self.lan));
+        }
+        for e in &input.events {
+            match *e {
+                Event::Left(x, y) => match self.window(ctx.assets, None).item_at((x, y)) {
+                    Some(1) => {
+                        ctx.assets.prefs.borrow_mut().net_upnp ^= true;
+                        self.save(ctx.assets);
+                    }
+                    Some(2) if self.check.is_none() => {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        let port = ctx.assets.prefs.borrow().net_port;
+                        std::thread::spawn(move || tx.send(crate::net::check_router(port)));
+                        self.check = Some(rx);
+                    }
+                    _ => {}
+                },
+                Event::Key(Key::Char(c)) if c.is_ascii_digit() && self.port.len() < 5 => {
+                    self.port.push(c);
+                    self.save(ctx.assets);
+                }
+                Event::Key(Key::Backspace) => {
+                    self.port.pop();
+                    self.save(ctx.assets);
+                }
+                Event::Right(..) | Event::Key(Key::Escape) => return Next::Go(menu(ctx.assets)),
+                _ => {}
+            }
+        }
+        Next::Stay
+    }
+
+    fn draw(&self, frame: &mut Frame, assets: &Assets, mouse: (i32, i32)) -> Option<Cursor> {
+        backdrop(frame, assets, &banner(assets), &[]);
+        let hover = self.window(assets, None).item_at(mouse);
+        let w = self.window(assets, hover);
+        w.draw(frame, assets);
+        let it = w.item_rect(0);
         text::draw_caret(frame, &assets.font, it.x + it.w, it.y);
         Some(Cursor::Arrow)
     }
@@ -397,6 +553,54 @@ mod tests {
         let lines = lay(h.note.0.split('\n').map(esc).collect::<Vec<_>>().join(&b"$N"[..]));
         let old = lay(esc(&h.note.0).split(|&c| c == b'\n').collect::<Vec<_>>().join(&b"$N"[..]));
         assert!(lines > old, "note lost its line breaks: {lines} vs {old}");
+    }
+
+    /// The texts of "Router prüfen" for each answer, from fake results (no router needed).
+    #[test]
+    fn router_texts() {
+        let de = Prefs::default();
+        let en = Prefs { lang: crate::prefs::Lang::En, ..Prefs::default() };
+        assert_eq!(router_text(&de, &Upnp::Silent, 16000, "192.168.2.10"), "Der Router antwortet nicht auf UPnP. Im Router UPnP einschalten oder TCP-Port 16000 an 192.168.2.10 weiterleiten.");
+        assert_eq!(router_text(&en, &Upnp::Silent, 16000, "192.168.2.10"), "The router does not answer UPnP. Switch UPnP on in the router or forward TCP port 16000 to 192.168.2.10.");
+        let open = router_text(&de, &Upnp::Open("203.0.113.5:16000".into()), 16000, "192.168.2.10");
+        assert!(open.contains("203.0.113.5:16000") && open.contains("wieder entfernt"), "{open}");
+        let err = router_text(&en, &Upnp::Error("ConflictInMappingEntry".into()), 16000, "192.168.2.10");
+        assert!(err.contains("ConflictInMappingEntry"), "{err}");
+    }
+
+    /// The network menu's third item opens the settings page; the page's toggle and port field change the prefs
+    /// and save them; screenshots with `MAD_SHOT_DIR`.
+    #[test]
+    fn real_settings_reachable() {
+        let Some(assets) = crate::screens::game::tests::test_assets() else { return };
+        let mut audio = crate::audio::Audio::new(false);
+        let mut ctx = Ctx { assets: &assets, audio: &mut audio, music_dir: None };
+        let shot = |s: &dyn Screen, name: &str| {
+            let mut f = Frame::new(assets.palette);
+            s.draw(&mut f, &assets, (0, 0));
+            if let Ok(dir) = std::env::var("MAD_SHOT_DIR") {
+                crate::gfx::write_screenshot(&format!("{dir}/{name}.png"), &f).unwrap();
+            }
+            f.pixels
+        };
+        let (text, items) = menu_parts(&assets.prefs.borrow());
+        let it = Window::new(&assets, BOX, &text, &items.iter().map(Vec::as_slice).collect::<Vec<_>>(), &[], &[]).item_rect(2);
+        let click = |x, y| Input { events: vec![Event::Left(x, y)], ..Input::default() };
+        let Next::Go(page) = menu(&assets).update(&mut ctx, &click(it.x + 2, it.y + 2), 10) else { panic!("no settings page") };
+        let mut s = Settings::new(&assets);
+        assert_eq!(shot(page.as_ref(), "net_settings"), shot(&s, "net_settings"));
+        // UPnP off, port 17000
+        let up = s.window(&assets, None).item_rect(1);
+        assert!(matches!(s.update(&mut ctx, &click(up.x + 2, up.y + 2), 10), Next::Stay));
+        let keys = |k: Vec<Key>| Input { events: k.into_iter().map(Event::Key).collect(), ..Input::default() };
+        s.update(&mut ctx, &keys(vec![Key::Backspace; 5]), 10);
+        shot(&s, "net_settings_bad_port");
+        s.update(&mut ctx, &keys(b"17000".iter().map(|&c| Key::Char(c)).collect()), 10);
+        let saved = Prefs::load(&assets.user_saves);
+        assert!(!saved.net_upnp && saved.net_port == 17000);
+        s.said = Some(router_text(&assets.prefs.borrow(), &Upnp::Silent, 17000, &s.lan));
+        shot(&s, "net_settings_silent");
+        std::fs::remove_dir_all(&assets.user_saves).ok();
     }
 
     /// The real game hosted for a second machine (needs `MAD_DATA`): the client shows the host's picture, the game

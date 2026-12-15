@@ -113,6 +113,12 @@ pub struct Prefs {
     pub report_header: bool,
     /// Music from the original MIDI songs through a SoundFont instead of the OGG soundtrack.
     pub midi_music: bool,
+    /// Network game: the port hosted on (1024-65535; `--host PORT` overrides it for one run).
+    pub net_port: u16,
+    /// Network game: ask the router by UPnP to forward the port when hosting.
+    pub net_upnp: bool,
+    /// Network game: the address joined last, prefilled on the join screen.
+    pub net_last_join: String,
 }
 
 impl Default for Prefs {
@@ -153,6 +159,9 @@ impl Default for Prefs {
             loan_summary: false,
             report_header: false,
             midi_music: false,
+            net_port: crate::net::PORT,
+            net_upnp: true,
+            net_last_join: String::new(),
         }
     }
 }
@@ -200,6 +209,9 @@ impl Prefs {
                 "loan_summary" => p.loan_summary = b,
                 "report_header" => p.report_header = b,
                 "midi_music" => p.midi_music = b,
+                "net_port" => p.net_port = v.parse().ok().filter(|&n| n >= 1024).unwrap_or(crate::net::PORT),
+                "net_upnp" => p.net_upnp = b,
+                "net_last_join" => p.net_last_join = v.to_string(),
                 _ => {}
             }
         }
@@ -209,7 +221,7 @@ impl Prefs {
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         let b = |v: bool| if v { 1 } else { 0 };
         let s = format!(
-            "fullscreen={}\ninteger_scale={}\nspeed={}\nautosave_years={}\nhistory={}\nundo={}\ntooltips={}\nshortcuts={}\nwarnings={}\nlang={}\nproduction_help={}\ndebt_mercy={}\nmore_workers={}\nseed_choice={}\nsell_all={}\nledger={}\nprice_table={}\nevent_log={}\norder_copy={}\nconfirmations={}\noffice_info={}\nskip_trial={}\nskip_lot={}\ncontest_names={}\ntip_line={}\nauto_heir={}\nslippage={}\nrival_traders={}\nlate_sinks={}\ncost_guard={}\nloan_summary={}\nreport_header={}\nmidi_music={}\nlook={}\nnetwork={}\n",
+            "fullscreen={}\ninteger_scale={}\nspeed={}\nautosave_years={}\nhistory={}\nundo={}\ntooltips={}\nshortcuts={}\nwarnings={}\nlang={}\nproduction_help={}\ndebt_mercy={}\nmore_workers={}\nseed_choice={}\nsell_all={}\nledger={}\nprice_table={}\nevent_log={}\norder_copy={}\nconfirmations={}\noffice_info={}\nskip_trial={}\nskip_lot={}\ncontest_names={}\ntip_line={}\nauto_heir={}\nslippage={}\nrival_traders={}\nlate_sinks={}\ncost_guard={}\nloan_summary={}\nreport_header={}\nmidi_music={}\nlook={}\nnetwork={}\nnet_port={}\nnet_upnp={}\nnet_last_join={}\n",
             b(self.fullscreen),
             b(self.integer_scale),
             self.speed,
@@ -245,6 +257,9 @@ impl Prefs {
             b(self.midi_music),
             self.look.name(),
             b(self.network),
+            self.net_port,
+            b(self.net_upnp),
+            self.net_last_join,
         );
         std::fs::create_dir_all(dir)?;
         std::fs::write(dir.join("prefs.txt"), s)
@@ -268,7 +283,7 @@ mod tests {
     #[test]
     fn round_trip() {
         let dir = std::env::temp_dir().join(format!("mad-prefs-{}", std::process::id()));
-        let p = Prefs { speed: 3, autosave_years: 5, lang: Lang::En, shortcuts: true, debt_mercy: true, seed_choice: true, ledger: true, event_log: true, confirmations: true, office_info: true, skip_trial: true, skip_lot: true, contest_names: true, tip_line: true, auto_heir: true, slippage: true, rival_traders: true, late_sinks: true, cost_guard: true, loan_summary: true, report_header: true, midi_music: true, look: Look::Text, network: true, ..Prefs::default() };
+        let p = Prefs { speed: 3, autosave_years: 5, lang: Lang::En, shortcuts: true, debt_mercy: true, seed_choice: true, ledger: true, event_log: true, confirmations: true, office_info: true, skip_trial: true, skip_lot: true, contest_names: true, tip_line: true, auto_heir: true, slippage: true, rival_traders: true, late_sinks: true, cost_guard: true, loan_summary: true, report_header: true, midi_music: true, look: Look::Text, network: true, net_port: 17000, net_upnp: false, net_last_join: "192.168.2.10:17000".into(), ..Prefs::default() };
         p.save(&dir).unwrap();
         assert_eq!(Prefs::load(&dir), p);
         let h = p.house();
@@ -276,6 +291,11 @@ mod tests {
         assert!(Prefs::default().house() == mad_sim::state::House::default());
         std::fs::remove_dir_all(&dir).ok();
         assert_eq!(Prefs::load(&dir), Prefs::default());
+        // a port out of range reads as the default
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("prefs.txt"), "net_port=80\n").unwrap();
+        assert_eq!(Prefs::load(&dir).net_port, crate::net::PORT);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

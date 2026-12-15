@@ -469,10 +469,10 @@ pub struct Host {
     pub port: u16,
     /// The join code the others type, as shown.
     pub code: String,
-    /// The address the internet reaches this game at (`Ok`, port forwarded by UPnP) or why the router could not be
-    /// asked; `None` while it is asked or when nobody asked (`open_router`).
-    pub external: Option<Result<String, String>>,
-    router: Option<Receiver<Result<String, String>>>,
+    /// What the router said to UPnP: the address the internet reaches this game at, or why not; `None` while it is
+    /// asked or when nobody asked (`open_router`, `asked`).
+    pub external: Option<Upnp>,
+    router: Option<Receiver<Upnp>>,
     upnp: Option<thread::JoinHandle<()>>,
     /// The input `route` returned last came (also) from another machine.
     pub remote: bool,
@@ -533,6 +533,11 @@ impl Host {
         self.router = Some(rx);
         let (port, stop) = (self.port, self.stop.clone());
         self.upnp = Some(thread::spawn(move || upnp(port, &stop, &tx)));
+    }
+
+    /// `open_router` was called (off with the network setting "UPnP").
+    pub fn asked(&self) -> bool {
+        self.upnp.is_some()
     }
 
     pub fn clients(&self) -> usize {
@@ -827,24 +832,65 @@ fn writer(mut s: Sealed, rx: Receiver<Out>, queued: Arc<AtomicUsize>) {
     }
 }
 
-/// Forwards `port` on the router (UPnP IGD) to this machine while `stop` is unset, renewing the lease, then removes
-/// the mapping. Sends `tx` the address the internet reaches the game at, or why that failed (and ends).
-fn upnp(port: u16, stop: &AtomicBool, tx: &Sender<Result<String, String>>) {
-    use igd_next::{AddPortError, PortMappingProtocol::TCP};
-    let fail = |e: String| drop(tx.send(Err(e)));
+/// What the router said to UPnP.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Upnp {
+    /// The port is forwarded; the address the internet reaches it at.
+    Open(String),
+    /// No UPnP gateway answered the search (UPnP off in the router, or none).
+    Silent,
+    /// The router (or the search) failed with this error.
+    Error(String),
+}
+
+/// Searches the gateway and forwards `port` to this machine; returns the gateway, the lease used (0 = permanent) and
+/// the local address.
+fn upnp_map(port: u16) -> Result<(igd_next::Gateway, u32, SocketAddr), Upnp> {
+    use igd_next::{AddPortError, PortMappingProtocol::TCP, SearchError};
     let gw = match igd_next::search_gateway(Default::default()) {
         Ok(g) => g,
-        Err(e) => return fail(e.to_string()),
+        Err(SearchError::NoResponseWithinTimeout) => return Err(Upnp::Silent),
+        Err(e) => return Err(Upnp::Error(e.to_string())),
     };
-    let Some(local) = local_ip().and_then(|s| s.parse::<IpAddr>().ok()) else { return fail("no local address".into()) };
-    let add = |lease| gw.add_port(TCP, port, SocketAddr::new(local, port), lease, "OpenMittelland");
+    let Some(local) = local_ip().and_then(|s| s.parse::<IpAddr>().ok()) else { return Err(Upnp::Error("no local address".into())) };
+    let to = SocketAddr::new(local, port);
+    let add = |lease| gw.add_port(TCP, port, to, lease, "OpenMittelland");
     // a router that takes only permanent mappings gets one: removed when hosting stops, not after a crash
     let lease = match add(LEASE_S) {
         Ok(()) => LEASE_S,
         Err(AddPortError::OnlyPermanentLeasesSupported) if add(0).is_ok() => 0,
-        Err(e) => return fail(e.to_string()),
+        Err(e) => return Err(Upnp::Error(e.to_string())),
     };
-    let _ = tx.send(gw.get_external_ip().map(|ip| SocketAddr::new(ip, port).to_string()).map_err(|e| e.to_string()));
+    Ok((gw, lease, to))
+}
+
+fn external(gw: &igd_next::Gateway, port: u16) -> Upnp {
+    gw.get_external_ip().map_or_else(|e| Upnp::Error(e.to_string()), |ip| Upnp::Open(SocketAddr::new(ip, port).to_string()))
+}
+
+/// "Router prüfen" (blocks up to the search timeout): forwards `port` as hosting would, tells the result and removes
+/// the mapping again.
+pub fn check_router(port: u16) -> Upnp {
+    match upnp_map(port) {
+        Ok((gw, _, _)) => {
+            let r = external(&gw, port);
+            let _ = gw.remove_port(igd_next::PortMappingProtocol::TCP, port);
+            r
+        }
+        Err(e) => e,
+    }
+}
+
+/// Forwards `port` on the router (UPnP IGD) to this machine while `stop` is unset, renewing the lease, then removes
+/// the mapping. Sends `tx` what the router said (and ends when it failed).
+fn upnp(port: u16, stop: &AtomicBool, tx: &Sender<Upnp>) {
+    use igd_next::PortMappingProtocol::TCP;
+    let (gw, lease, to) = match upnp_map(port) {
+        Ok(m) => m,
+        Err(e) => return drop(tx.send(e)),
+    };
+    let add = |lease| gw.add_port(TCP, port, to, lease, "OpenMittelland");
+    let _ = tx.send(external(&gw, port));
     let (step, mut since) = (Duration::from_millis(100), Duration::ZERO);
     while !stop.load(Ordering::Relaxed) {
         thread::sleep(step);
@@ -855,6 +901,17 @@ fn upnp(port: u16, stop: &AtomicBool, tx: &Sender<Result<String, String>>) {
         }
     }
     let _ = gw.remove_port(TCP, port);
+}
+
+/// Every IPv4 address of this machine but loopback, sorted (the network settings page).
+pub fn lan_ips() -> Vec<String> {
+    let mut v: Vec<std::net::Ipv4Addr> = if_addrs::get_if_addrs().unwrap_or_default().into_iter().filter_map(|i| match i.ip() {
+        IpAddr::V4(a) if !a.is_loopback() => Some(a),
+        _ => None,
+    }).collect();
+    v.sort();
+    v.dedup();
+    v.iter().map(ToString::to_string).collect()
 }
 
 /// This machine's address in the local network, for the host's "join at" line (no packet is sent).
