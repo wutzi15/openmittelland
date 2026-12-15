@@ -1,28 +1,22 @@
-## What's new in 0.4.0
+## What's new in 0.4.1
 
-**Network game.** Hot seat over a local network or the internet (Extras → Hausregeln → "Netzwerkspiel", or `--host` / `--join`). One machine hosts and runs the game; the others see its picture, hear its sound and play their own players when it is their turn.
-
-- The host shows a join code; without it nobody connects. The connection is encrypted, and a machine that guesses wrong five times is locked out.
-- Over the internet the host asks the router to open the port (UPnP) and shows the internet address. If the router refuses, forward TCP port 16000 by hand. UPnP is new and has not yet been tried on many routers.
-- Remote players can play their turns but cannot save, load, quit or change options on the host.
-
-**Sound and picture.**
-
-- Extras → "Musik: Original (MIDI)" plays the game's own MIDI songs instead of the soundtrack (see below for the SoundFont).
-- The debtors' tower has its ambient sounds, and battles play their sounds at the original's moments.
-- Extras → "Bild" chooses how the picture is scaled on large screens: Original (sharp pixels), Glatt (smooth), Schrift (smoothed lettering only) or MMPX (pixel-art smoothing of the whole picture).
-
-**Closer to the original.** Year ends were compared against the original's across 315 years of a long game. Of the years that can be compared exactly, all but one now come out byte-identical. Fixes that made this possible include the order of random draws in computer auctions, who receives lot money, a sold residence costing the seller favour, computer plaintiffs paying their witnesses, and which persons the yearly pass reaches.
-
-**Other changes.**
-
-- Handelnde Konkurrenz: computer houses now send real shipments, which can be raided and tolled.
-- Kostenwarnung names the overdraft you can still get away with and warns harder beyond it.
-- A damaged save is refused when loading instead of crashing the game later.
-- Each archive now contains `THIRD-PARTY-LICENSES.txt` with the licences of the libraries OpenMittelland uses.
+- **Network game:** join codes are now 16 digits in groups of four, e.g. `8268-6475-4881-1714`. Letter codes were easy to misread in the game's Fraktur font; old letter codes are still accepted. The host shows the code on its own line.
+- **MIDI music:** the Extras page says when "Musik: Original (MIDI)" has no usable SoundFont (not found, or it failed to load) and the soundtrack plays instead.
+- **Closer to the original:**
+  - Auctions: where a goods lot goes and who receives the money.
+  - Tribute and feast records at year end.
+  - Guest and favour draws at feasts.
+- **Live checks against the original:**
+  - The start menu ignores right click and Escape.
+  - Only Escape skips a film.
+  - "Nächster Spieler" shows the wait cursor.
+  - Wage percentages show the plus/minus pointer and light up when hovered.
+  - The "Neuer Spieler" refusal fits its box.
+- The licence file names every MPL-2.0 library.
 
 ## Recently
 
+- **0.4.0**: network game over a local network or the internet, original MIDI music, picture scaling modes (MMPX), year ends byte-identical with the original in all but one comparable year.
 - **0.3.0**: more Extras (house rules Erbfolge, Marktsättigung, Handelnde Konkurrenz, Stiftungen; Kostenwarnung, Kreditübersicht, Bericht mit Namen); a hardened simulation; many fixes.
 - **0.2.0**: Extras (game speed, skipping, tooltips, debt warnings, production helper, price table, chronicle, house rules); a year end byte-exact with the original.
 - **0.1.7**: computer persons act like in the original; a playtest save from 1619 matched the original's year end except for 40 bytes.
