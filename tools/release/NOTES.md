@@ -1,16 +1,19 @@
-## What's new in 0.4.2
+## What's new in 0.5.0
 
-Checked against the original:
-- **Wedding:** the title certificate and the bill now come before the church. The certificate shows the old title. The vows and other texts address a person by first name alone. Menu text inside a caption sits where the original puts it. Without a canon, the priest goes straight to his question.
-- **Kreditbuch:** without loans it shows the wait cursor, as in the original.
-- **Neuer Spieler:** the "no free start city" refusal appears in the right box.
-- **Game over:** after Aufgeben the closing words behave as in the original (a right click clears them, a click on the picture starts the credits). The closing scene no longer plays twice.
-- **Intro:** the last sound slot plays quieter, as in the original.
+New Extras, all off by default:
 
-Also updated libraries and build tools.
+- **Statistik** (Kontor key J): charts over the years: net worth and cash against the other houses, prices of each good (average or every city), and branches per house. The history is kept while the game runs; after loading a save the charts start at that year.
+- **Spielstand-Vorschau:** the load and save lists show a thumbnail, the year, the houses and when the game was saved. The preview is a separate file next to the save (`GAME1.DAT.png`); the save itself stays as the original writes it.
+- **House rule "Karren reparieren":** at branches without a director, damaged transports are repaired at the end of your turn, as far as your cash allows.
+- **House rule "Aufträge reaktivieren":** at branches without a director, an order you confirmed that became impossible is confirmed again once it is possible. Paused orders stay paused. (In the original a director does both of these.)
+
+**Network settings** (Netzwerkspiel → Einstellungen): port, UPnP on or off, this computer's addresses and a "Router prüfen" button that says why the router does not forward the port. The host's note now names the reason and the address to forward to. The last joined address is remembered.
+
+**Fixes:** the network game no longer offers a VPN address (such as Tailscale's) for port forwarding; it prefers the address in your home network.
 
 ## Recently
 
+- **0.4.2**: wedding, Kreditbuch, game-over and refusal fixes from live checks against the original; updated libraries.
 - **0.4.1**: 16-digit join codes, a notice when the MIDI SoundFont is missing, auction and feast rules, fixes from live checks.
 - **0.4.0**: network game over a local network or the internet, original MIDI music, picture scaling modes (MMPX), year ends byte-identical with the original in all but one comparable year.
 - **0.3.0**: more Extras (house rules Erbfolge, Marktsättigung, Handelnde Konkurrenz, Stiftungen; Kostenwarnung, Kreditübersicht, Bericht mit Namen); a hardened simulation; many fixes.

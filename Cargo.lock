@@ -1365,7 +1365,7 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
 name = "mad-app"
-version = "0.4.2"
+version = "0.5.0"
 dependencies = [
  "getrandom 0.4.4",
  "if-addrs",
@@ -1387,11 +1387,11 @@ dependencies = [
 
 [[package]]
 name = "mad-assets"
-version = "0.4.2"
+version = "0.5.0"
 
 [[package]]
 name = "mad-sim"
-version = "0.4.2"
+version = "0.5.0"
 dependencies = [
  "mad-assets",
 ]
