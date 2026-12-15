@@ -18,6 +18,18 @@ fn real_live_ab_screens() {
     g.tick_waits(&assets, 0);
     assert!(matches!(g.draw(&mut crate::gfx::Frame::new(assets.palette), &assets, (300, 300)), Some(Cursor::Wheel(_))));
     g.popups.clear();
+    // the Kreditbuch without a loan waits with the wheel; with one it is a menu with the arrow
+    // (live 2026-12-15, `longrun/live-2026-12b/kb3.png`, `kb6.png`)
+    g.room = Some(Room::Kreditbuch);
+    let cur = |g: &mut Game| {
+        g.tick_waits(&assets, 0);
+        g.draw(&mut crate::gfx::Frame::new(assets.palette), &assets, (400, 300))
+    };
+    assert!(matches!(cur(&mut g), Some(Cursor::Wheel(_))));
+    let r = g.st.heap.alloc(56, h as u8, mad_sim::state::NONE, 9).unwrap();
+    assert!(matches!(cur(&mut g), Some(Cursor::Arrow)));
+    g.st.heap.delete(r);
+    g.room = None;
     shot(&g, &assets, "ab_kontor");
     g.report_year = Some(1600);
     g.report(&assets, vec![SimEvent::Bill { wages: 281, troops: 0, robbers: 0, means: 412, transport: 0, toll: 0, directors: 0, tax: 0, tithe: 0, spies: 0, saboteurs: 0, interest: 0, insurance: 0, cash: 0 }], vec![]);

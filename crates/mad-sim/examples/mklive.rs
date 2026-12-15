@@ -12,6 +12,10 @@
 //!   dismiss: anna holds seat 3 of city 3 with a huge cached net worth (dismissed at the year end)
 //!   six: six humans (anna in city 3, the others in cities 0, 1, 2, 4, 5) in 1680 (both "Neuer Spieler" refusals apply)
 //!   late: anna alone in 1680 ("Neuer Spieler" refused for the year)
+//!   wedding: anna courts with the counter at 1, huge gifts, the bride's favour at 200 and no canon (the church
+//!     wedding, its caption menus and the HOCHZEIT film at the next turn end)
+//!   nostart: anna alone in 1601 with branches in every start city (3, 5, 8, 9, 2, 6): "Neuer Spieler" finds no
+//!     free start city
 use mad_sim::{heap, state::NONE, world::HumanSetup, State};
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -26,6 +30,12 @@ fn main() {
     let h = st.humans().next().unwrap();
     st.persons[h].set_cash_raw(5_000_000);
     st.persons[h].set_life(60);
+    if mode == "nostart" {
+        for c in [2, 5, 6, 8, 9] {
+            eprintln!("branch in {c}: {:?}", st.buy_branch(h, c));
+        }
+        assert!(st.clone().pick_start_city().is_none());
+    }
     if matches!(mode, "siege-won" | "siege-go" | "long") {
         // counter 3: the turn end decrements to 2 and rolls (rules-21 §2.2); army = P/5 gives a 10 % win chance
         let p = st.cities[4].population();
@@ -61,10 +71,21 @@ fn main() {
         st.appoint(h, 3, 3);
         st.persons[h].set_nw_cache(500_000_000);
     }
-    if matches!(mode, "gift" | "long" | "contract") {
+    if matches!(mode, "gift" | "long" | "contract" | "wedding") {
         let (c, fee, w) = st.matchmaker_offer(h).unwrap();
         st.start_courtship(h, c, fee, w);
         eprintln!("courting person {c}");
+        if mode == "wedding" {
+            let i = st.heap.find(30, h as u8, heap::ANY).unwrap();
+            st.heap.recs[i][3] = 1;
+            heap::w32(&mut st.heap.recs[i], 4, 100_000_000);
+            st.persons[c].set_favour(h, 200);
+            // no canon, so no veto (a canon with favour 200 still vetoed in the original, live 2026-12-15)
+            if let Some(d) = st.holder(w.into(), 9) {
+                st.office_vacate(d);
+                eprintln!("canon {d} removed");
+            }
+        }
     }
     if matches!(mode, "apply" | "apply2" | "vote" | "solo") {
         let x = st.holder(3, 0).unwrap();

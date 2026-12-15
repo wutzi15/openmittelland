@@ -13,6 +13,20 @@ fn real_new_player_guard() {
     g.st.year = 1671;
     assert!(matches!(g.act(Action::NewPlayer, &mut ctx), Next::Stay) && !g.popups.is_empty());
     assert!(matches!(g.popups.front(), Some(Popup::Choice { rect: [140, 140, 360, 200], .. })));
+    // no free start city (branches in all six start cities, before 1671): the text sits in the question's box
+    // (160, 160, 320, 160) (live 2026-12-15, `mklive nostart`, `longrun/live-2026-12b/ns2.png`)
+    g.st.year = 1601;
+    g.popups.clear();
+    let h = g.me().unwrap();
+    for c in [2, 3, 5, 6, 8, 9] {
+        g.st.persons[h].set_cash_raw(1_000_000);
+        g.st.buy_branch(h, c);
+    }
+    assert!(g.st.clone().pick_start_city().is_none());
+    assert!(matches!(g.act(Action::NewPlayer, &mut ctx), Next::Stay));
+    let Some(Popup::Choice { rect, src, .. }) = g.popups.front() else { panic!("no refusal") };
+    assert!(plain(src).contains("keinen Startort"), "{}", plain(src));
+    assert_eq!(*rect, [160, 160, 320, 160]);
 }
 
 /// rules-42 §1, rules-43 §2: the Grafik screen's scrolling row is the text speed with the EXE's six labels.

@@ -506,7 +506,7 @@ impl Game {
             }
             // debt seizure and jury court (EXE 0xC10D0, 0xC14B0..0xC1514, 0xC1320, 0xC13A8, 0xC1470)
             Seized { person, goods, transporters, storage } => {
-                let mut lines = vec![plain(&subst(&assets.text(0xC10D0), b"%1N0", &t(&self.person_name(*person))))];
+                let mut lines = vec![plain(&subst(&assets.text(0xC10D0), b"%1N0", &t(&self.pref(*person, 1, 0))))];
                 for (n, a) in [(goods, 0xC14B0), (transporters, 0xC14E0), (storage, 0xC1514)] {
                     if *n > 0 {
                         lines.push(plain(&subst(&assets.text(a), b"%d", &t(&dotted(n)))).replacen('-', "- ", 1));

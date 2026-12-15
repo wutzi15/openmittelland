@@ -11,7 +11,9 @@ type Then = Box<dyn FnOnce(&mut Ctx) -> Next>;
 
 /// Intro sound sync (§8.1): before segment `i` the speech slot `v % 100` from `INTRO_SAMPLES[i]`
 /// starts, then the film plays until cumulative frame `INTRO_UNTIL[i]` (0 = to the end).
-/// The play mode in the hundreds digit (3 / 1 / 7) is [UNVERIFIED] and ignored.
+/// The play mode in the hundreds digit (3 / 1 / 7) is ignored: a capture of the original's output (2026-12-15) shows
+/// no level or channel difference by mode; whether a mode repeats or stops a voice stayed open. Slots 0-11 play at
+/// volume 160, slot 12 at 100 (§8.1; the capture has the other slots at about 1.4..1.9 times slot 12's level).
 const INTRO_SAMPLES: [u32; 24] = [4, 3, 3, 3, 5, 12, 111, 9, 6, 7, 0, 8, 8, 8, 8, 0, 0, 102, 110, 210, 1, 3, 211, 202];
 const INTRO_UNTIL: [usize; 24] = [72, 88, 109, 135, 173, 1020, 1069, 1092, 1118, 1143, 1150, 1159, 1165, 1171, 1182, 1241, 1242, 1295, 1389, 1408, 1510, 1580, 1581, 0];
 /// The intro's `flc_play` delay: 10 hundredths of a second per frame, whatever the FLC header says.
@@ -95,9 +97,10 @@ impl Film {
             return;
         }
         (s.seg, s.started) = (seg, true);
-        let wav = &s.wavs[(INTRO_SAMPLES[seg] % 100) as usize];
+        let slot = (INTRO_SAMPLES[seg] % 100) as usize;
+        let wav = &s.wavs[slot];
         if !wav.is_empty() {
-            ctx.audio.play_wav(wav.clone());
+            ctx.audio.play_wav(super::game::speech_gain(wav.clone(), if slot == 12 { 100 } else { 160 }));
         }
     }
 }
@@ -177,5 +180,29 @@ mod tests {
             assert!(matches!(f.update(&mut ctx, &input(e), 1), Next::Stay));
         }
         assert!(matches!(f.update(&mut ctx, &input(Event::Key(Key::Escape)), 1), Next::Quit));
+    }
+
+    /// §8.1: the intro's speech slots 0-11 play at volume 160, slot 12 at 100 (a capture of the original's output,
+    /// 2026-12-15, has the other slots at about 1.6 times slot 12's level).
+    #[test]
+    fn real_intro_cue_volumes() {
+        use super::*;
+        let Some(assets) = crate::screens::game::tests::test_assets() else { return };
+        let mut audio = crate::audio::Audio::new(false);
+        let (tx, rx) = std::sync::mpsc::channel();
+        audio.tap = Some(tx);
+        let mut ctx = Ctx { assets: &assets, audio: &mut audio, music_dir: None };
+        let Some(mut f) = Film::intro(&assets, "INTRO.FLC", |_| Next::Quit) else { return };
+        // up to segment 5 (slot 12) at frame 173
+        for _ in 0..180 {
+            f.update(&mut ctx, &Input::default(), INTRO_FRAME_MS);
+        }
+        let played: Vec<Vec<u8>> = rx.try_iter().filter_map(|s| if let crate::audio::Sound::Wav(w) = s { Some(w) } else { None }).collect();
+        let wavs = &f.sync.as_ref().unwrap().wavs;
+        let want: Vec<Vec<u8>> = [4, 3, 3, 3, 5, 12].iter().map(|&k| crate::screens::game::speech_gain(wavs[k].clone(), if k == 12 { 100 } else { 160 })).collect();
+        assert_eq!(played.len(), 6);
+        assert!(played == want, "cue volumes");
+        assert_eq!(played[5], wavs[12]);
+        assert_ne!(played[0], wavs[4]);
     }
 }

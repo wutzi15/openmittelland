@@ -236,9 +236,8 @@ impl Game {
             }
             Action::GiveUp => {
                 (self.branch, self.room) = (None, None);
+                // `GiveUp` runs on to the next player itself; a second run showed the game-over scene twice
                 self.sim(ctx.assets, Command::GiveUp);
-                // `GiveUp` leaves the turn at phase 6; run on to the next player.
-                self.run_cmd(ctx.assets, None, vec![]);
             }
             Action::Room(r) => {
                 // leaving the Kontor for one of these rooms re-rolls its music on the way back (rules-39 §4)
@@ -279,7 +278,9 @@ impl Game {
                     let refusal = if self.st.humans().count() >= 6 { 0xBDCD0 } else if self.st.year >= 1671 { 0xBDD54 } else { 0xBDDC4 };
                     let mut f = Form::new(&ctx.assets.text(refusal));
                     f.bind(ctx.assets.text(addr::JA), Action::Close);
-                    self.popups.push_front(f.popup_at([140, 140, 360, 200]));
+                    // the no-start-city text sits in the box of the question before it (live 2026-12-15, `ns2`)
+                    let rect = if refusal == 0xBDDC4 { [160, 160, 320, 160] } else { [140, 140, 360, 200] };
+                    self.popups.push_front(f.popup_at(rect));
                 } else {
                     return Next::Go(Box::new(crate::screens::setup::PlayerSetup::join(self.st.clone())));
                 }

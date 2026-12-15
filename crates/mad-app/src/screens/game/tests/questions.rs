@@ -147,6 +147,39 @@ fn real_new_question_dialogs() {
     }
 }
 
+/// The wedding caption menus as seen live 2026-12-15 (`longrun/live-2026-12b/vows-*.png`, `feast1*.png`): the vows
+/// name both by first name only (`%1N0`, `%4N0`: "anna, willst Du Astrid zu..."), the feast the bride by `%2N0`
+/// ("Gunst von Astrids Freunden"), and a caption menu's text starts at its box y + 2 like a caption (the vows' first
+/// text row at 182 in the box at y 180; ours was 192).
+#[test]
+fn real_wedding_caption_menus() {
+    let Some(assets) = test_assets() else { return };
+    let mut g = Game::start(&assets, State::new_game(9, 3, &[mad_sim::world::HumanSetup::test(4)]).unwrap());
+    let h = g.me().unwrap() as u8;
+    let c = (0..mad_sim::state::PERSONS).find(|&p| g.st.persons[p].used() && !g.st.persons[p].human() && g.st.persons[p].title() > 0).unwrap() as u8;
+    let open = |g: &mut Game, q: Ask| {
+        g.popups.clear();
+        g.pending = Some(Pending { cmd: None, answers: vec![], ask: q });
+        g.open(&assets, Menu::Question);
+        let Some(Popup::Choice { src, .. }) = g.popups.back() else { panic!("no dialog") };
+        plain(src)
+    };
+    let vows = open(&mut g, Ask::Vows { suitor: h, target: c, canon: None });
+    let want = format!("{}, willst Du {} zu", g.first_name(h as usize), g.first_name(c as usize));
+    assert!(vows.contains(&want), "{vows}");
+    // the first row of gold text (the font's fill colour 255,181,24) inside the box
+    let rgb = {
+        let mut f = crate::gfx::Frame::new(assets.palette);
+        g.draw(&mut f, &assets, (630, 470));
+        f.to_rgb()
+    };
+    let top = (170..300).find(|&y| (80..560).any(|x| rgb[(y * 640 + x) * 3..][..3] == [255, 181, 24]));
+    assert_eq!(top, Some(182));
+    let feast = open(&mut g, Ask::WeddingFeast { suitor: h, spouse: c, city: 3, prices: [900, 600, 300, 100], title: None, song: 4 });
+    let want = format!("Gunst von {} Freunden", genitive(&g.first_name(c as usize)));
+    assert!(feast.contains(&want), "{feast}");
+}
+
 /// rules-18 §4, §10: the cycling plea wraps both ways, the sentence skips "Entzug des Titels" when asked to.
 #[test]
 fn real_choice_cycles() {

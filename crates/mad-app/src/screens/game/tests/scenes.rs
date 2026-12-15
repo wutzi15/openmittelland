@@ -43,6 +43,45 @@ fn real_rules73_s2_tower_ambience() {
     assert!(g.timers.tower.is_none());
 }
 
+/// The game-over words (0xBD5B0) are a caption menu with no item: the arrow, left clicks and keys do nothing, a
+/// right click closes them; the bare dungeon picture then waits for a click with the wheel (live 2026-12-15,
+/// `longrun/live-2026-12b/g2..g11.png`, `e1`, `e2`).
+#[test]
+fn real_game_over_caption_menu() {
+    let Some(assets) = test_assets() else { return };
+    let mut audio = crate::audio::Audio::new(false);
+    let mut ctx = ctx_for(&assets, &mut audio);
+    let mut g = Game::start(&assets, State::new_game(9, 3, &[mad_sim::world::HumanSetup::test(4)]).unwrap());
+    g.popups.clear();
+    g.act(Action::GiveUp, &mut ctx);
+    assert_eq!(g.popups.len(), 1, "the scene once");
+    let boxes = |g: &Game| match g.popups.front() {
+        Some(Popup::Scene { pic: 0xBA, boxes }) => boxes.len(),
+        _ => 0,
+    };
+    let mut step = |g: &mut Game, e: Option<Event>| {
+        g.update(&mut ctx, &Input { events: e.into_iter().collect(), ..Default::default() }, 10);
+        g.draw(&mut crate::gfx::Frame::new(assets.palette), &assets, (300, 300))
+    };
+    for _ in 0..1000 {
+        step(&mut g, None);
+    }
+    assert_eq!(boxes(&g), 2);
+    assert!(matches!(step(&mut g, None), Some(Cursor::Arrow)));
+    for e in [Event::Left(300, 300), Event::Left(300, 420), Event::Key(Key::Escape), Event::Key(Key::Enter), Event::Key(Key::Char(b' '))] {
+        step(&mut g, Some(e));
+        assert_eq!(boxes(&g), 2, "{e:?}");
+    }
+    step(&mut g, Some(Event::Right(300, 300)));
+    assert_eq!(boxes(&g), 1);
+    assert!(matches!(step(&mut g, None), Some(Cursor::Wheel(_))));
+    step(&mut g, Some(Event::Key(Key::Escape)));
+    assert_eq!(boxes(&g), 1);
+    let n = g.update(&mut ctx, &Input { events: vec![Event::Left(300, 300)], ..Default::default() }, 10);
+    assert_eq!(boxes(&g), 0);
+    assert!(matches!(n, Next::Go(_)));
+}
+
 /// rules-56 §10: after a normal end the outro's last frame waits until speech 13 has run; a click does not wait.
 #[test]
 fn real_outro_waits_for_speech() {
@@ -287,6 +326,13 @@ fn real_event_scenes() {
     let n = g.popups.len();
     g.report(&assets, vec![SimEvent::Wedding { person: h, spouse: c, title: Some(3), feast: true }], vec![]);
     assert_eq!(g.popups.len(), n, "no second feast screen after the year report");
+    // no canon: the priest's call is followed by his question at once, no "Niemand scheint Einwände zu haben..."
+    // (live 2026-12-15, `longrun/live-2026-12b/nm/x*.png`)
+    g.popups.clear();
+    g.church = 0;
+    g.church_before(&assets, &Ask::Vows { suitor: h, target: c, canon: None });
+    assert_eq!(g.popups.len(), 3, "portal, priest, his question");
+    assert!(matches!(g.popups.back(), Some(Popup::Scene { boxes, .. }) if boxes.len() == 1));
 }
 
 /// Ours (pref `skip_trial`): Space drops the court's presentation up to the verdict; off, it does nothing.

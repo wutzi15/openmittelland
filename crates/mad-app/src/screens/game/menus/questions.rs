@@ -44,7 +44,9 @@ impl Game {
                     mad_sim::Ask::ContinueAfterMission { .. } => Some([80, 180, 480, 120]),
                     _ => None,
                 } {
-                    f.src.splice(0..0, *b"$g");
+                    // a caption menu prints like a caption, 10 px above our window inset: text top at box y + 2 (live
+                    // 2026-12-15: the vows at 182 in (80, 180, ..), the feast at 122 in (20, 120, ..); ours was 10 lower)
+                    f.src.splice(0..0, *b"$g$2{");
                     self.popups.push_back(f.popup_at(rect).with_menu(m));
                     return None;
                 }
@@ -202,17 +204,17 @@ impl Game {
             }
             Ask::Vows { suitor, target, .. } => {
                 let word = assets.text(if self.st.persons[target as usize].gender() == 0 { 0x9D4A8 } else { 0x9D4AE });
-                let src = super::super::subst(&super::super::subst(&super::super::subst(&assets.text(0x9D427), b"%1N0", &t(&self.person_name(suitor))), b"%4N0", &t(&self.person_name(target))), b"%s", &word);
+                let src = super::super::subst(&super::super::subst(&super::super::subst(&assets.text(0x9D427), b"%1N0", &t(&self.pref(suitor, 1, 0))), b"%4N0", &t(&self.pref(target, 4, 0))), b"%s", &word);
                 f.inline(&src, (0..3).map(Action::Answer).collect());
             }
             Ask::WeddingFeast { spouse, city, prices, .. } => {
-                let src = super::super::subst(&assets.text(0x9D605), b"%2N0", &t(&super::super::genitive(&self.person_name(spouse))));
+                let src = super::super::subst(&assets.text(0x9D605), b"%2N0", &t(&self.pref(spouse, 2, 0)));
                 let src = super::super::subst(&src, b"%g", &t(&super::super::genitive(self.loc(city))));
                 let src = super::super::subst_seq(&src, b"%d", &prices.map(|p| t(&dotted(p))));
                 f.inline(&src, (0..5).map(|k| Action::Answer(if k == 4 { 4 } else { k })).collect());
             }
             Ask::BlackmailCanon { by, canon, .. } => {
-                let src = super::super::subst(&super::super::subst(&assets.text(0xBA9AC), b"%1N0", &t(&self.person_name(by))), b"%4N5", &t(&self.person_name(canon)));
+                let src = super::super::subst(&super::super::subst(&assets.text(0xBA9AC), b"%1N0", &t(&self.pref(by, 1, 0))), b"%4N5", &t(&self.pref(canon, 4, 5)));
                 f.inline(&src, vec![Action::Answer(0), Action::Answer(1)]);
             }
             Ask::CanonVeto { canon, .. } => {
@@ -256,7 +258,7 @@ impl Game {
                 // go out together (the following `TrialBribe` is then answered from the list)
                 let src = assets.text(0xAFD31);
                 let cut = src.windows(2).position(|w| w == b"%m").unwrap_or(src.len());
-                let head = super::super::subst(&super::super::subst(&src[..cut], b"%1N0", &t(&self.person_name(person))), b"$g", b"");
+                let head = super::super::subst(&super::super::subst(&src[..cut], b"%1N0", &t(&self.pref(person, 1, 0))), b"$g", b"");
                 f.raw(&head);
                 f.digits(self.amount, 5, Field::Amount).txt(" Taler in Zeugen und").raw(b"$N$L");
                 f.digits(self.bribe, 5, Field::Bribe).txt(" Taler in das hohe Gericht.").raw(b"$Z$C");

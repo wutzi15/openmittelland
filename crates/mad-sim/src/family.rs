@@ -269,6 +269,9 @@ impl State {
             self.heap.delete(ri);
             return;
         }
+        // the turn-end windows so far (title, bill, lines) come before the church (live 2026-12-15: Urkunde, bill,
+        // then the portal)
+        ch.show(ev);
         if let Some(d) = self.holder(w, 9) {
             let mut used = false;
             for i in 0..PERSONS {
@@ -548,5 +551,35 @@ mod tests {
         let mut rec = Rec(None);
         st.courtship_tick(i, &mut rec, &mut vec![]);
         assert_eq!(rec.0, Some(Ask::Gift { target: c as u8, prices, names: [g1, g2, g3] }));
+    }
+
+    /// The wedding's questions come after the turn-end windows so far: the original shows the title certificate and
+    /// the bill before the church (live 2026-12-15, `longrun/live-2026-12b/v1..v3.png`).
+    #[test]
+    fn wedding_shows_the_turn_end_first() {
+        struct Rec(Vec<&'static str>);
+        impl Choices for Rec {
+            fn ask(&mut self, _q: &Ask) -> u32 {
+                self.0.push("ask");
+                0
+            }
+            fn show(&mut self, _ev: &[Event]) {
+                self.0.push("show");
+            }
+        }
+        let mut st = State::new_game(4, 3, &[HumanSetup::test(1)]).unwrap();
+        let h = st.current as usize;
+        let (c, fee, w) = st.matchmaker_offer(h).unwrap();
+        st.start_courtship(h, c, fee, w);
+        let i = st.heap.find(30, h as u8, ANY).unwrap();
+        st.heap.recs[i][3] = 0;
+        heap::w32(&mut st.heap.recs[i], 4, 100_000_000);
+        if let Some(d) = st.holder(w as usize, 9) {
+            st.office_vacate(d);
+        }
+        let mut rec = Rec(vec![]);
+        st.courtship_tick(i, &mut rec, &mut vec![]);
+        assert_eq!(rec.0.first(), Some(&"show"), "{:?}", rec.0);
+        assert!(rec.0.contains(&"ask"), "{:?}", rec.0);
     }
 }

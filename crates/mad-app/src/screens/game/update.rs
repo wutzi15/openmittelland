@@ -385,6 +385,7 @@ impl Game {
     /// An event for the popup in front; `Some` ends the update.
     fn popup_input(&mut self, ctx: &mut Ctx, e: Event) -> Option<Next> {
         let pos = match e {
+            Event::Left(..) if matches!(self.popups.front(), Some(Popup::Scene { boxes, .. }) if menu_caption(&boxes[0].1)) => return None,
             Event::Left(x, y) => (x, y),
             // A sim question must be answered; it cannot be closed.
             Event::Right(..) if let Some(a) = self.pending.as_ref().and_then(|p| right_click_answer(&p.ask, matches!(self.popups.front(), Some(Popup::Choice { menu: Some(Menu::Question), .. })))) => {
@@ -397,6 +398,18 @@ impl Game {
             Event::Key(Key::Escape) if self.tower_waits() => return None,
             // elsewhere on the election screen a right click turns the step like a left click
             Event::Right(x, y) if matches!(self.popups.front(), Some(Popup::Election(_))) => (x, y),
+            // a caption menu with no item (`MENU_CAPTION`): a right click closes its box only, a left click does nothing
+            Event::Right(..) if let Some(Popup::Scene { boxes, .. }) = self.popups.front_mut()
+                && menu_caption(&boxes[0].1) =>
+            {
+                boxes.remove(0);
+                if boxes.is_empty() {
+                    self.popups.pop_front();
+                }
+                return None;
+            }
+            // keys do nothing on the game-over words and on the bare picture after them (live 2026-12-15)
+            Event::Key(Key::Escape) if matches!(self.popups.front(), Some(Popup::Scene { boxes, .. }) if menu_caption(&boxes[0].1) || boxes[0].1.is_empty()) => return None,
             Event::Right(..) | Event::Key(Key::Escape) => {
                 self.popups.pop_front();
                 return None;

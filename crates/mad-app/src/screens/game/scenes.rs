@@ -241,10 +241,12 @@ impl Game {
         let c = |addr: u32| [b"$C".to_vec(), assets.text(addr)].concat();
         match *q {
             Ask::BlackmailCanon { suitor, target, .. } | Ask::CanonVeto { suitor, target, .. } => self.church_intro(assets, suitor, target),
-            Ask::Vows { suitor, target, .. } if self.church != 2 => {
+            Ask::Vows { suitor, target, canon } if self.church != 2 => {
                 // rules-57 §3: a human canon's "keine Einwände" (0x9D288) came with his answer and goes straight to
-                // the priest; a computer, blackmailed or absent canon gives "Niemand scheint Einwände zu haben..."
-                let declined = self.church == 3;
+                // the priest; a computer or blackmailed canon gives "Niemand scheint Einwände zu haben..." [UNVERIFIED];
+                // with no canon the priest goes on at once (live 2026-12-15, `longrun/live-2026-12b/nm/x*.png`; rules-57
+                // §3 had "Niemand..." for an absent canon too)
+                let declined = self.church == 3 || canon.is_none();
                 self.church_intro(assets, suitor, target);
                 self.church = 2;
                 let mut boxes = vec![];
@@ -338,7 +340,7 @@ impl Game {
             let said_n = match code { 0 => 906, 1 => 907, 2 => 908, 3 => 909, 4 => 911 + (r[7] != 0) as u32, 5 => 910, 6 => 913, 7 => 914, 8 => 915, _ => 916 };
             let (pic, src) = match code {
                 0 => (0xB9, assets.text(0xBA5C4)),
-                1 if self.st.persons[h].spouse() != 0xFF => (0xC0, subst(&assets.text(0xBA5F4), b"%3N0", &t(&self.person_name(self.st.persons[h].spouse())))),
+                1 if self.st.persons[h].spouse() != 0xFF => (0xC0, subst(&assets.text(0xBA5F4), b"%3N0", &t(&self.pref(self.st.persons[h].spouse(), 3, 0)))),
                 // feast quality 0..5 at +7, table 0xB63AC (rules-42 §4, rules-56 §3)
                 2 => {
                     let words = ["furchtbares", "ziemlich mäßiges", "durchschnittliches", "nettes", "wirklich gelungenes", "grandioses"];

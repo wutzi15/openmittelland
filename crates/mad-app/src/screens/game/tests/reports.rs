@@ -409,6 +409,18 @@ fn real_report_window() {
         assert!(matches!(g.popups.front(), Some(Popup::Award(_))), "{:?}", g.popups.iter().map(|p| match p { Popup::Report(l) => l.join("|"), Popup::Bill(..) => "bill".into(), Popup::Award(_) => "award".into(), _ => "other".into() }).collect::<Vec<_>>());
         shot(&g, &assets, name);
     }
+    // shown before a question (`early_title` already set, the state not yet committed) the certificate still names
+    // the person with the old title (live 2026-12-15: "dass Ihr, Herr anna, Euch fortan >Bürger< nennen dürft")
+    g.popups.clear();
+    assert_eq!(g.st.persons[me as usize].title(), 0);
+    let old = g.pref(me, 1, 1);
+    g.turn_end.early_title = Some((me as usize, 1));
+    assert_ne!(g.pref(me, 1, 1), old);
+    g.report(&assets, vec![SimEvent::Title { person: me, title: 1, city: 3, song: 7, awarder: 0xFF }], vec![]);
+    let Some(Popup::Award(src)) = g.popups.front() else { panic!("no certificate") };
+    assert!(plain(src).contains(&format!("Ihr, {old},")), "{}", plain(src));
+    assert_eq!(g.turn_end.early_title, Some((me as usize, 1)));
+    g.turn_end.early_title = None;
     g.popups.clear();
     g.popups.clear();
     g.report(&assets, vec![SimEvent::YearEnd { year: 1601 }], vec![]);

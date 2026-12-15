@@ -318,7 +318,7 @@ fn speech(n: u32) -> Vec<u8> {
 const SPEECH_GAIN: u32 = 160;
 
 /// The EXE's speech gain on 8-bit unsigned PCM: `128 + (s - 128) * v / 100`, clipped to a byte (rules-25 §2).
-fn speech_gain(mut wav: Vec<u8>, v: u32) -> Vec<u8> {
+pub(crate) fn speech_gain(mut wav: Vec<u8>, v: u32) -> Vec<u8> {
     let at = wav.windows(4).position(|w| w == b"data").map(|i| i + 8);
     let eight_bit = wav.get(34..36) == Some(&[8, 0]);
     if let (Some(at), true) = (at, eight_bit) {
@@ -366,6 +366,14 @@ impl Hold {
     fn ms(self, speech_ms: u32) -> u32 {
         (if speech_ms > 0 { speech_ms } else { self.idle }).max(self.min) + self.after
     }
+}
+
+/// Ours, not an EXE code (layout ignores it): the scene box is a caption menu with no item; it shows the arrow and
+/// only a right click closes it (the game-over words, live 2026-12-15).
+const MENU_CAPTION: &[u8] = b"$!";
+
+fn menu_caption(src: &[u8]) -> bool {
+    src.starts_with(MENU_CAPTION)
 }
 
 fn hold_of(src: &[u8]) -> Option<Hold> {
@@ -1349,12 +1357,18 @@ impl Game {
     /// The click wait the front popup is in (rules-41 §3: pages and captions closed by a click), keyed so that
     /// the next page or caption starts a new wait; `None` for menus, films, battles and self-closing captions.
     fn wait_key(&self) -> Option<(usize, usize)> {
+        // the Kreditbuch with no loan has no item and waits with the wheel; with a loan its `%j` icons make it a menu
+        // and the arrow shows (live 2026-12-15, `longrun/live-2026-12b/kb3.png`, `kb6.png`)
+        if self.popups.is_empty() && self.room == Some(Room::Kreditbuch) {
+            let h = self.me()?;
+            return self.st.heap.all(56, h as u8, mad_sim::heap::ANY).is_empty().then_some((0, 3000));
+        }
         let inner = match self.popups.front()? {
             Popup::Report(_) | Popup::YearReport(_) | Popup::Chronicle(_) if self.scroll.s < self.scroll.target => return None,
             Popup::Report(_) | Popup::YearReport(_) | Popup::Chronicle(_) => self.scroll.bottom as usize,
             // "Nächster Spieler" waits with the wheel too (live 2026-12-14, 4 to 24 s after it opened)
             Popup::Award(_) | Popup::Bill(..) | Popup::Will(_) | Popup::Ertraege { .. } | Popup::NextPlayer(_) => 0,
-            Popup::Scene { boxes, .. } | Popup::Court { boxes, .. } if hold_of(&boxes[0].1).is_none() => boxes.len(),
+            Popup::Scene { boxes, .. } | Popup::Court { boxes, .. } if hold_of(&boxes[0].1).is_none() && !menu_caption(&boxes[0].1) => boxes.len(),
             // the election's click steps (candidate lines, result) show the wheel; votes and the prompt do not (live A/B)
             Popup::Election(el) if el.steps.get(el.pos).is_some_and(|st| !st.timed && !st.ask) => 1000 + el.pos,
             Popup::Battle(v) if let Some(k) = v.click_wait() => 2000 + k,

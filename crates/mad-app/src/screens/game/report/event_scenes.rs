@@ -73,9 +73,11 @@ impl Game {
                 self.popups.extend(Self::film_song(assets, "ENTLAGER.FLC", *song, cs));
                 self.popups.extend(Self::film_song(assets, "ENTLAGER.FLC", *song, cs));
             }
-            // everybody is out (rules-16 §2): the dungeon corridor and the closing words
+            // everybody is out (rules-16 §2): the dungeon corridor and the closing words in a caption menu with no item
+            // (arrow, only a right click closes it), then the bare picture waits for a click with the wheel (live 2026-12-15)
             SimEvent::AllPlayersOut => {
-                self.popups.push_back(Popup::Scene { pic: 0xBA, boxes: vec![([10, 360, 620, 120], [speech(229_948), b"$C".to_vec(), assets.text(0xBD5B0)].concat())] });
+                let words = [super::super::MENU_CAPTION, &speech(229_948), b"$C", &assets.text(0xBD5B0)].concat();
+                self.popups.push_back(Popup::Scene { pic: 0xBA, boxes: vec![([10, 360, 620, 120], words), ([10, 360, 620, 120], vec![])] });
             }
             // a new branch (rules-16: speech 0227900 + city, message box (140, 160, 360, 160))
             SimEvent::BranchBought { prop, .. } if self.st.persons[self.st.props[*prop as usize].owner() as usize].human() => {
@@ -444,6 +446,16 @@ impl Game {
                 let emperor = self.st.heap.find(1, 0xC0, mad_sim::heap::ANY).map_or(0, |i| self.st.heap.recs[i][4] as usize);
                 let emperor = assets.text_table((0xB707C, 5)).get(emperor).cloned().unwrap_or_default();
                 let (me, who) = (*person, awarder);
+                // the county and principality office pages follow in the same window (rules-27 §1)
+                let extra = match *title {
+                    3 => Some(subst(&subst(&assets.text(0xBD1A8), b"%1N1", &t(&self.pref(me, 1, 1))), b"%o", &t(self.loc(mad_sim::economy::COUNTY[city as usize % 10])))),
+                    6 => Some(subst(&assets.text(0xBD298), b"%1N1", &t(&self.pref(me, 1, 1)))),
+                    _ => None,
+                };
+                // the certificate names the person with the title held before it, also when it is shown before a
+                // question while the banner already has the new one (live 2026-12-15: "dass Ihr, Herr anna, Euch
+                // fortan >Bürger< nennen dürft" before the wedding questions)
+                let early = self.turn_end.early_title.take();
                 let pf = |p: u8, k: u8, n: u8| t(&self.pref(p, k, n));
                 let base = assets.text([0xA914C, 0xA921C, 0xA9298, 0xA9315][a]);
                 let src = match a {
@@ -458,12 +470,7 @@ impl Game {
                     }
                     _ => subst(&subst_seq(&base, b"%s", &[emperor.clone(), name, emperor]), b"%1N2", &pf(me, 1, 2)),
                 };
-                // the county and principality office pages follow in the same window (rules-27 §1)
-                let extra = match *title {
-                    3 => Some(subst(&subst(&assets.text(0xBD1A8), b"%1N1", &pf(me, 1, 1)), b"%o", &t(self.loc(mad_sim::economy::COUNTY[city as usize % 10])))),
-                    6 => Some(subst(&assets.text(0xBD298), b"%1N1", &pf(me, 1, 1))),
-                    _ => None,
-                };
+                self.turn_end.early_title = early;
                 self.popups.insert(n0.min(self.popups.len()), Popup::Award(src));
                 if let Some(x) = extra {
                     self.popups.insert((n0 + 1).min(self.popups.len()), Popup::Award(x));
