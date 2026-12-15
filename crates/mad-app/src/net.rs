@@ -852,7 +852,8 @@ fn upnp_map(port: u16) -> Result<(igd_next::Gateway, u32, SocketAddr), Upnp> {
         Err(SearchError::NoResponseWithinTimeout) => return Err(Upnp::Silent),
         Err(e) => return Err(Upnp::Error(e.to_string())),
     };
-    let Some(local) = local_ip().and_then(|s| s.parse::<IpAddr>().ok()) else { return Err(Upnp::Error("no local address".into())) };
+    // the address the router sees us at (a VPN may own the default route)
+    let Some(local) = route_from(gw.addr.ip()) else { return Err(Upnp::Error("no local address".into())) };
     let to = SocketAddr::new(local, port);
     let add = |lease| gw.add_port(TCP, port, to, lease, "OpenMittelland");
     // a router that takes only permanent mappings gets one: removed when hosting stops, not after a crash
@@ -914,11 +915,26 @@ pub fn lan_ips() -> Vec<String> {
     v.iter().map(ToString::to_string).collect()
 }
 
-/// This machine's address in the local network, for the host's "join at" line (no packet is sent).
-pub fn local_ip() -> Option<String> {
+/// The local address packets to `to` leave from (no packet is sent).
+fn route_from(to: IpAddr) -> Option<IpAddr> {
     let s = UdpSocket::bind("0.0.0.0:0").ok()?;
-    s.connect("192.0.2.1:9").ok()?;
-    Some(s.local_addr().ok()?.ip().to_string())
+    s.connect(SocketAddr::new(to, 9)).ok()?;
+    Some(s.local_addr().ok()?.ip())
+}
+
+/// This machine's address in the local network, for the host's "join at" line and the forwarding hints.
+pub fn local_ip() -> Option<String> {
+    let all = lan_ips().iter().filter_map(|s| s.parse().ok()).collect::<Vec<_>>();
+    Some(pick_lan(route_from(IpAddr::from([192, 0, 2, 1]))?, &all).to_string())
+}
+
+/// The default route's address, unless it is not a private LAN address (a VPN such as Tailscale's 100.64/10 owns the
+/// route) and a private one exists: then the first private one.
+fn pick_lan(route: IpAddr, all: &[std::net::Ipv4Addr]) -> IpAddr {
+    match route {
+        IpAddr::V4(a) if a.is_private() => route,
+        _ => all.iter().find(|a| a.is_private()).map_or(route, |&a| IpAddr::V4(a)),
+    }
 }
 
 /// A joined game: the host's picture and what this machine may do.
@@ -1359,5 +1375,14 @@ mod tests {
             let [a, b] = cursor_code(c);
             assert_eq!(cursor_of(a, b), c);
         }
+    }
+
+    #[test]
+    fn lan_address_beats_vpn() {
+        let all = ["100.64.0.6", "192.168.2.16", "192.168.2.114"].map(|s| s.parse().unwrap());
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(pick_lan(ip("100.64.0.6"), &all), ip("192.168.2.16"));
+        assert_eq!(pick_lan(ip("192.168.2.114"), &all), ip("192.168.2.114"));
+        assert_eq!(pick_lan(ip("100.64.0.6"), &all[..1]), ip("100.64.0.6"));
     }
 }
