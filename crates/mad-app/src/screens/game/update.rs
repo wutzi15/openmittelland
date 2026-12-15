@@ -595,6 +595,15 @@ impl Screen for Game {
                 }
                 continue;
             }
+            // ours (`prefs.stats`): the arrow keys turn the Statistik pages
+            if let (Event::Key(k @ (Key::Left | Key::Right)), Some(Popup::Choice { menu: Some(Menu::Stats(page, good, all)), .. })) = (*e, self.popups.front()) {
+                let m = Menu::Stats((page + if k == Key::Right { 1 } else { 2 }) % 3, *good, *all);
+                let n = self.act(Action::Open(m), ctx);
+                if !matches!(n, Next::Stay) {
+                    return n;
+                }
+                continue;
+            }
             if !self.popups.is_empty() {
                 if let Some(n) = self.popup_input(ctx, *e) {
                     return n;
@@ -830,11 +839,12 @@ impl Game {
                 self.popups.push_front(Form::new(&[&b"$C"[..], &t(msg)].concat()).popup(ctx.assets, 160, 320, None));
             }
             (Event::Key(Key::Char(c)), None) if self.room.is_none() && self.me().is_some() => {
-                let (ledger, prices, log) = { let p = ctx.assets.prefs.borrow(); (p.ledger, p.price_table, p.event_log) };
+                let (ledger, prices, log, stats) = { let p = ctx.assets.prefs.borrow(); (p.ledger, p.price_table, p.event_log, p.stats) };
                 match c.to_ascii_lowercase() {
                     b'b' if ledger => self.open(ctx.assets, Menu::Ledger(0)),
                     b'p' if prices => self.open(ctx.assets, Menu::Prices),
                     b'l' if log => self.open(ctx.assets, Menu::Log(0)),
+                    b'j' if stats => self.open(ctx.assets, Menu::Stats(0, 0, false)),
                     _ => {}
                 }
             }

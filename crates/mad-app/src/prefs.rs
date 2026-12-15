@@ -117,6 +117,8 @@ pub struct Prefs {
     pub report_header: bool,
     /// Music from the original MIDI songs through a SoundFont instead of the OGG soundtrack.
     pub midi_music: bool,
+    /// "Statistik" window: line charts of net worth, prices and branches over the years (Kontor key J).
+    pub stats: bool,
     /// Network game: the port hosted on (1024-65535; `--host PORT` overrides it for one run).
     pub net_port: u16,
     /// Network game: ask the router by UPnP to forward the port when hosting.
@@ -166,6 +168,7 @@ impl Default for Prefs {
             loan_summary: false,
             report_header: false,
             midi_music: false,
+            stats: false,
             net_port: crate::net::PORT,
             net_upnp: true,
             net_last_join: String::new(),
@@ -219,6 +222,7 @@ impl Prefs {
                 "loan_summary" => p.loan_summary = b,
                 "report_header" => p.report_header = b,
                 "midi_music" => p.midi_music = b,
+                "stats" => p.stats = b,
                 "net_port" => p.net_port = v.parse().ok().filter(|&n| n >= 1024).unwrap_or(crate::net::PORT),
                 "net_upnp" => p.net_upnp = b,
                 "net_last_join" => p.net_last_join = v.to_string(),
@@ -273,7 +277,7 @@ impl Prefs {
             b(self.net_upnp),
             self.net_last_join,
         );
-        s.push_str(&format!("save_preview={}\n", b(self.save_preview)));
+        s.push_str(&format!("save_preview={}\nstats={}\n", b(self.save_preview), b(self.stats)));
         std::fs::create_dir_all(dir)?;
         std::fs::write(dir.join("prefs.txt"), s)
     }
@@ -319,6 +323,17 @@ mod tests {
         assert_eq!(Prefs::load(&dir), p);
         Prefs::default().save(&dir).unwrap();
         assert!(!Prefs::load(&dir).save_preview);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn stats_round_trip() {
+        let dir = std::env::temp_dir().join(format!("mad-prefs-stats-{}", std::process::id()));
+        let p = Prefs { stats: true, ..Prefs::default() };
+        p.save(&dir).unwrap();
+        assert_eq!(Prefs::load(&dir), p);
+        Prefs::default().save(&dir).unwrap();
+        assert!(!Prefs::load(&dir).stats);
         std::fs::remove_dir_all(&dir).ok();
     }
 

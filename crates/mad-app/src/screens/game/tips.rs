@@ -47,7 +47,7 @@ pub(super) fn key_list(p: &Prefs) -> Vec<(String, String)> {
     v.push(("1 - 9".into(), tr("Menüzeile wählen", "Pick a menu line")));
     v.push(("?".into(), tr("Diese Liste", "This list")));
     v.push(("Tab".into(), tr("Extras", "Extras")));
-    for (on, k, de, en) in [(p.ledger, "B", "Bilanz", "Ledger"), (p.price_table, "P", "Preistabelle", "Price table"), (p.sell_all, "V", "Alles verkaufen", "Sell all"), (p.undo, "U", "Runde zurück", "Undo turn"), (p.production_help, "H", "Produktionshilfe", "Production help"), (p.event_log, "L", "Chronik", "Event log"), (p.order_copy, "C", "Aufträge kopieren", "Copy orders"), (p.order_copy, "E", "Aufträge einfügen", "Paste orders")] {
+    for (on, k, de, en) in [(p.ledger, "B", "Bilanz", "Ledger"), (p.price_table, "P", "Preistabelle", "Price table"), (p.sell_all, "V", "Alles verkaufen", "Sell all"), (p.undo, "U", "Runde zurück", "Undo turn"), (p.production_help, "H", "Produktionshilfe", "Production help"), (p.event_log, "L", "Chronik", "Event log"), (p.stats, "J", "Statistik", "Statistics"), (p.order_copy, "C", "Aufträge kopieren", "Copy orders"), (p.order_copy, "E", "Aufträge einfügen", "Paste orders")] {
         if on {
             v.push((k.into(), tr(de, en)));
         }
@@ -78,6 +78,7 @@ fn pref_tip(k: Pref) -> (&'static str, &'static str) {
         Pref::Ledger => ("Bilanz\nTaste B: Vermögen, Bargeld und Ergebnis\nder Niederlassungen über die Jahre.", "Ledger\nKey B: net worth, cash and branch\nresults over the years."),
         Pref::PriceTable => ("Preistabelle\nTaste P: alle Waren in allen Städten.", "Price table\nKey P: every good in every city."),
         Pref::SellAll => ("Alles verkaufen\nTaste V oder Verkaufen auf der Karte:\nverkauft den Vorrat aller Niederlassungen.", "Sell all\nKey V or Sell all on the map: sells\nevery branch's stock."),
+        Pref::Stats => ("Statistik\nTaste J: Vermögen, Preise und Nieder-\nlassungen als Kurven über die Jahre.", "Statistics\nKey J: net worth, prices and branches\nas charts over the years."),
         Pref::EventLog => ("Chronik\nTaste L: alle Meldungen dieser Sitzung,\ndie neueste zuerst.", "Event log\nKey L: every report of this session,\nnewest first."),
         Pref::OrderCopy => ("Aufträge kopieren\nTaste C kopiert die Aufträge einer\nNiederlassung, Taste E fügt sie ein.", "Copy orders\nKey C copies a branch's orders,\nkey E pastes them."),
         Pref::Confirmations => ("Sicherheitsfragen\nFragt vor Bestechung, Erpressung, Spionen\nund anderem, das nicht zurückgeht.", "Confirmations\nAsks before bribes, blackmail, spies\nand other things that can't be undone."),
@@ -288,6 +289,7 @@ impl Game {
             Menu::Extras(_) => tr("Extras (unsere Optionen)", "Extras (our options)"),
             Menu::Ledger(_) => tr("Bilanz", "Ledger"),
             Menu::Prices => tr("Preistabelle", "Price table"),
+            Menu::Stats(..) => tr("Statistik", "Statistics"),
             Menu::ProdHelp(_) => tr("Produktionshilfe", "Production help"),
             Menu::Privileges => tr("Privilegien", "Privileges"),
             Menu::Music => tr("Musik", "Music"),

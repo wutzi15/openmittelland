@@ -14,6 +14,7 @@ mod net;
 mod report;
 mod rooms;
 mod scenes;
+mod stats;
 mod tips;
 mod update;
 
@@ -604,6 +605,8 @@ pub struct Game {
     ledger: Vec<LedgerYear>,
     /// Ours (`prefs.event_log`): (year, line) of every report line shown while the option was on; empty after a load.
     log: Vec<(u16, String)>,
+    /// Ours (`prefs.stats`): every year end of this session, what the charts need beyond the ledger; empty after a load.
+    stats: Vec<stats::StatYear>,
     /// Ours (`prefs.order_copy`): the four order slots copied from a branch screen (key C).
     clip: Option<[[u8; 8]; 4]>,
     /// `BranchCosts` of the running turn end, folded into the ledger at the next turn start.
@@ -902,6 +905,7 @@ impl Game {
             score_bars: vec![],
             ledger: vec![],
             log: vec![],
+            stats: vec![],
             clip: None,
             branch_costs: vec![],
             award_song: 7,

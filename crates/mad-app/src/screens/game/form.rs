@@ -77,6 +77,8 @@ pub(super) enum Menu {
     Keys,
     /// Ours (`prefs.event_log`): the session's report lines, newest first, by page (Kontor key L).
     Log(u16),
+    /// Ours (`prefs.stats`): the Statistik charts (Kontor key J): page, good on the price page, every city (else the mean).
+    Stats(u8, u8, bool),
     /// Ours (`prefs.production_help`): the production help of branch `b` (key H on the branch screen).
     ProdHelp(usize),
     /// The player's privileges (rules-04b §4.1).
@@ -226,6 +228,7 @@ pub(super) enum Pref {
     LoanSummary,
     ReportHeader,
     MidiMusic,
+    Stats,
 }
 
 #[derive(Clone, Debug)]

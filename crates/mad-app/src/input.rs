@@ -12,6 +12,9 @@ pub enum Key {
     Fn(u8),
     /// Tab (ours: opens the Extras window).
     Tab,
+    /// The arrow keys left and right (ours: turn the Statistik pages).
+    Left,
+    Right,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

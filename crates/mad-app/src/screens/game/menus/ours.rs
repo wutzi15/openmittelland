@@ -171,6 +171,7 @@ impl Game {
                 let hh = ((places.len().max(rest.len()) as i32 + 2) * 24 + 60 + 39) / 40 * 40;
                 self.popups.push_back(f.popup_at([10, 240 - hh.min(460) / 2, 620, hh.min(460)]).with_menu(m));
             }
+            Menu::Stats(..) => self.open_stats(assets, m, h),
             _ => unreachable!(),
         }
     }

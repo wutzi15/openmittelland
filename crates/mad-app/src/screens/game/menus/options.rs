@@ -108,6 +108,7 @@ impl Game {
                         (tr("Bilanz (Taste B):", "Ledger (key B):"), on(p.ledger), Ledger),
                         (tr("Preistabelle (Taste P):", "Price table (key P):"), on(p.price_table), PriceTable),
                         (tr("Chronik (Taste L):", "Log (key L):"), on(p.event_log), EventLog),
+                        (tr("Statistik (Taste J):", "Statistics (key J):"), on(p.stats), Stats),
                         (tr("Kreditübersicht:", "Loan summary:"), on(p.loan_summary), LoanSummary),
                         (tr("Alles verkaufen:", "Sell all:"), on(p.sell_all), SellAll),
                         (tr("Aufträge kopieren (C, E):", "Copy orders (C, E):"), on(p.order_copy), OrderCopy),
@@ -159,7 +160,7 @@ impl Game {
                     f.raw(b"$C").txt(&format!("{} {seed}", tr("Spielnummer", "Game number"))).raw(b"$N");
                 }
                 // the two windows' openers, each only with its option on
-                if page == 1 && (p.ledger || p.price_table || p.event_log) {
+                if page == 1 && (p.ledger || p.price_table || p.event_log || p.stats) {
                     f.raw(b"$C");
                     if p.ledger {
                         f.item(t(&tr("Bilanz...", "Ledger...")), Action::Open(Menu::Ledger(0))).raw(b"  ");
@@ -168,7 +169,10 @@ impl Game {
                         f.item(t(&tr("Preise...", "Prices...")), Action::Open(Menu::Prices)).raw(b"  ");
                     }
                     if p.event_log {
-                        f.item(t(&tr("Chronik...", "Log...")), Action::Open(Menu::Log(0)));
+                        f.item(t(&tr("Chronik...", "Log...")), Action::Open(Menu::Log(0))).raw(b"  ");
+                    }
+                    if p.stats {
+                        f.item(t(&tr("Statistik...", "Statistics...")), Action::Open(Menu::Stats(0, 0, false)));
                     }
                     f.raw(b"$N");
                 }
@@ -181,7 +185,9 @@ impl Game {
                     f.item(t(&names[k as usize]), Action::Open(Menu::Extras(k))).raw(b"    ");
                 }
                 // taller than Optionen: the helpers page holds twelve rows and the three openers
-                let rect = if note { [40, 4, 560, 472] } else { [80, 20, 480, 440] };
+                // the helpers page with its thirteen rows and the openers' line: taller still
+                let full = page == 1 && (p.ledger || p.price_table || p.event_log || p.stats);
+                let rect = if note { [40, 4, 560, 472] } else if full { [80, 10, 480, 460] } else { [80, 20, 480, 440] };
                 self.popups.push_back(f.popup_at(rect).with_menu(m));
                 return None;
             }

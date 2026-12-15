@@ -111,7 +111,7 @@ impl Game {
             }
             Menu::Kupplerin | Menu::Naming(..) | Menu::Candles | Menu::Alms | Menu::Pray | Menu::Indulgence | Menu::Testament | Menu::Feast(..) | Menu::Convert | Menu::Leave | Menu::JoinChurch => self.open_church(assets, m, h),
             Menu::Quit | Menu::Save | Menu::Load | Menu::Options | Menu::Extras(..) | Menu::Music | Menu::Graphics => self.open_options(assets, m),
-            Menu::Ledger(..) | Menu::ProdHelp(..) | Menu::Log(..) | Menu::Prices | Menu::Keys => {
+            Menu::Ledger(..) | Menu::ProdHelp(..) | Menu::Log(..) | Menu::Prices | Menu::Keys | Menu::Stats(..) => {
                 self.open_ours(assets, m, h);
                 None
             }

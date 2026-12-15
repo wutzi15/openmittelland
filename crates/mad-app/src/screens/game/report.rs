@@ -193,6 +193,10 @@ impl Game {
             body.truncate(body.len().saturating_sub(4)); // the closing `$N$L`
             chronicle = Some(Popup::Chronicle([head, b"$C".to_vec(), body].concat()));
         }
+        // ours (`prefs.stats`): the year's end for the Statistik charts
+        if let Some(year) = ev.iter().find_map(|e| if let SimEvent::YearEnd { year } = e { Some(*year) } else { None }) {
+            self.stats_record(year);
+        }
         if let Some(p) = ev.iter().find_map(|e| if let SimEvent::TreePrices(p) = e { Some(p.clone()) } else { None }) {
             self.prices = p;
         }

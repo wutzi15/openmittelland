@@ -470,6 +470,9 @@ impl Game {
                     frame.blit(&assets.icon(0x73)[0], it.x, it.y);
                 }
             }
+            if let Popup::Choice { menu: Some(m @ Menu::Stats(..)), .. } = p {
+                self.draw_stats(frame, assets, *m);
+            }
             if let Popup::Choice { menu: Some(m @ (Menu::Expand(q) | Menu::Improve(q, _))), .. } = p {
                 let pr = &self.st.props[*q];
                 let castle = pr.kind() == mad_sim::state::KIND_CASTLE;

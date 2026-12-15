@@ -352,6 +352,8 @@ fn encode_input(input: &Input, events: &[Event]) -> Vec<u8> {
                 Key::Backspace => (2, 2, 0),
                 Key::Char(c) => (2, 3, c as i32),
                 Key::Tab => (2, 5, 0),
+                Key::Left => (2, 6, 0),
+                Key::Right => (2, 7, 0),
                 // function keys stay on the machine they were pressed on
                 Key::Fn(_) => continue,
             },
@@ -381,6 +383,8 @@ fn decode_input(body: &[u8]) -> Option<((i32, i32), bool, Vec<Event>)> {
             (2, 2) => Event::Key(Key::Backspace),
             (2, 3) => Event::Key(Key::Char(b as u8)),
             (2, 5) => Event::Key(Key::Tab),
+            (2, 6) => Event::Key(Key::Left),
+            (2, 7) => Event::Key(Key::Right),
             _ => return None,
         });
     }

@@ -11,6 +11,7 @@ mod questions;
 mod reports;
 mod saves;
 mod scenes;
+mod stats;
 
 pub(crate) fn test_assets() -> Option<Assets> {
     let root = std::env::var("MAD_DATA").ok()?;

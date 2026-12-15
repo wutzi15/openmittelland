@@ -545,6 +545,7 @@ impl Game {
                             Pref::Ledger => p.ledger ^= true,
                             Pref::PriceTable => p.price_table ^= true,
                             Pref::EventLog => p.event_log ^= true,
+                            Pref::Stats => p.stats ^= true,
                             Pref::OrderCopy => p.order_copy ^= true,
                             Pref::Confirmations => p.confirmations ^= true,
                             Pref::OfficeInfo => p.office_info ^= true,
