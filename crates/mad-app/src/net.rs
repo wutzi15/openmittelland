@@ -1036,7 +1036,7 @@ mod tests {
                 c.poll(i, 10);
             }
             let heard = host.peers.len() == clients.len() && host.peers.iter().all(|p| p.input.mouse == mark && p.sent == host.generation);
-            if heard && clients.iter().all(|(c, _)| c.shot.pixels == frame.pixels && c.shot.palette == frame.palette && !c.lost) {
+            if heard && clients.iter().all(|(c, _)| c.shot.pixels == frame.pixels && c.shot.palette == frame.palette && c.turn == host.turn && !c.lost) {
                 return;
             }
             assert!(t0.elapsed() < Duration::from_secs(10), "the clients never caught up");
@@ -1117,7 +1117,9 @@ mod tests {
         let mut w = join(&mut host, &at, 0);
         w.poll(&key(), 10);
         a.poll(&key(), 10);
-        let (t0, mut got, mut remote) = (Instant::now(), host.route(&key(), Some(&shared), 10).events.len(), false);
+        // (the first route may already carry both inputs: take its remote flag too)
+        let (t0, mut got) = (Instant::now(), host.route(&key(), Some(&shared), 10).events.len());
+        let mut remote = host.remote;
         while got < 2 {
             assert!(t0.elapsed() < Duration::from_secs(10));
             thread::sleep(Duration::from_millis(2));
