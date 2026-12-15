@@ -430,16 +430,60 @@ impl State {
                 self.reserve(p, k, false);
             }
             let ok = self.order_feasible(p, k);
+            let was = o[7];
             o[7] = match (o[7], ok) {
                 (_, false) => ST_IMPOSSIBLE,
                 (ST_CONFIRMED | ST_DONE, true) => o[7],
                 _ => ST_POSSIBLE,
             };
+            // house rule `reactivate`: remember a player-confirmed order the refresh drops
+            if self.house.reactivate && self.props[p].kind() == KIND_BRANCH && !self.has_director(p) && matches!(was, ST_CONFIRMED | ST_DONE) && !ok {
+                self.forget_lapsed(p, k);
+                let mut bytes = o;
+                bytes[7] = 0;
+                self.lapsed.push((p as u8, k as u8, bytes));
+            }
             self.props[p].set_order(k, o);
             if o[7] == ST_CONFIRMED {
                 self.reserve(p, k, true);
             }
         }
+    }
+
+    /// House rule `reactivate` (spec 04 §5.1.2.12, the director's re-activation): confirm again every order of h's
+    /// branches that a refresh found confirmed (or done) and infeasible, once the same order (bytes 0..6) is
+    /// feasible. Runs after the turn-start refresh and before the turn-end orders. Paused orders never enter
+    /// `lapsed`, so they stay paused; an entry whose slot now holds another order is dropped.
+    pub fn reactivate_orders(&mut self, h: usize) {
+        let mut keep = vec![];
+        for (p, k, bytes) in std::mem::take(&mut self.lapsed) {
+            let (pi, ki) = (p as usize, k as usize);
+            let mut o = self.props[pi].order(ki);
+            if self.props[pi].kind() != KIND_BRANCH {
+                continue;
+            }
+            if self.props[pi].owner() as usize != h {
+                keep.push((p, k, bytes));
+                continue;
+            }
+            // the slot now holds another order, or the player paused or confirmed it: forgotten
+            if o[..7] != bytes[..7] || o[7] > ST_POSSIBLE || self.has_director(pi) {
+                continue;
+            }
+            if self.order_feasible(pi, ki) {
+                self.reserve(pi, ki, true);
+                o[7] = ST_CONFIRMED;
+                self.props[pi].set_order(ki, o);
+            } else {
+                keep.push((p, k, bytes));
+            }
+        }
+        self.lapsed = keep;
+    }
+
+    /// The player set or toggled order slot `k` of `p`: his choice replaces a remembered confirmation (`reactivate`).
+    pub fn forget_lapsed(&mut self, p: usize, k: usize) {
+        self.lapsed.retain(|e| !(e.0 as usize == p && e.1 as usize == k));
     }
 
     /// 0x49370 / 0x49430: confirming a transport order reserves goods and transporters.

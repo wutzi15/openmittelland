@@ -124,6 +124,8 @@ impl Setup {
                 slippage: r.n(2) == 0,
                 rival_traders: r.n(2) == 0,
                 late_sinks: r.n(2) == 0,
+                auto_repair: r.n(2) == 0,
+                reactivate: r.n(2) == 0,
             },
         }
     }

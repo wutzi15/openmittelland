@@ -286,11 +286,11 @@ fn real_extras_house_rules_and_guards() {
         let mut p = assets.prefs.borrow_mut();
         (p.ledger, p.price_table, p.event_log, p.tooltips) = (false, false, false, false);
     }
-    for k in [Pref::AutoHeir, Pref::Slippage, Pref::RivalTraders, Pref::LateSinks, Pref::CostGuard, Pref::LoanSummary, Pref::ReportHeader] {
+    for k in [Pref::AutoHeir, Pref::Slippage, Pref::RivalTraders, Pref::LateSinks, Pref::AutoRepair, Pref::Reactivate, Pref::CostGuard, Pref::LoanSummary, Pref::ReportHeader] {
         g.act_keep(Action::Opt(Opt::Pref(k), Menu::Extras(2)), &mut ctx);
         g.popups.clear();
     }
-    let on = mad_sim::state::House { auto_heir: true, slippage: true, rival_traders: true, late_sinks: true, ..Default::default() };
+    let on = mad_sim::state::House { auto_heir: true, slippage: true, rival_traders: true, late_sinks: true, auto_repair: true, reactivate: true, ..Default::default() };
     assert!(g.st.house == on && crate::prefs::Prefs::load(&assets.user_saves) == *assets.prefs.borrow());
     g.open(&assets, Menu::Extras(2));
     shot_at(&g, &assets, "extras_page2_on", (200, 232));

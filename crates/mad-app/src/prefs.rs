@@ -105,6 +105,8 @@ pub struct Prefs {
     pub rival_traders: bool,
     /// House rule: endowments (a public building in a city with a branch of yours).
     pub late_sinks: bool,
+    pub auto_repair: bool,
+    pub reactivate: bool,
     /// A Ja/Nein question before a purchase that leaves the cash below 0; the branch panel's "Kosten" in red when the confirmed orders exceed the cash.
     pub cost_guard: bool,
     /// Kreditbuch: one line with the total debt, the interest per year and the next due year.
@@ -155,6 +157,8 @@ impl Default for Prefs {
             slippage: false,
             rival_traders: false,
             late_sinks: false,
+            auto_repair: false,
+            reactivate: false,
             cost_guard: false,
             loan_summary: false,
             report_header: false,
@@ -205,6 +209,8 @@ impl Prefs {
                 "slippage" => p.slippage = b,
                 "rival_traders" => p.rival_traders = b,
                 "late_sinks" => p.late_sinks = b,
+                "auto_repair" => p.auto_repair = b,
+                "reactivate" => p.reactivate = b,
                 "cost_guard" => p.cost_guard = b,
                 "loan_summary" => p.loan_summary = b,
                 "report_header" => p.report_header = b,
@@ -221,7 +227,7 @@ impl Prefs {
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         let b = |v: bool| if v { 1 } else { 0 };
         let s = format!(
-            "fullscreen={}\ninteger_scale={}\nspeed={}\nautosave_years={}\nhistory={}\nundo={}\ntooltips={}\nshortcuts={}\nwarnings={}\nlang={}\nproduction_help={}\ndebt_mercy={}\nmore_workers={}\nseed_choice={}\nsell_all={}\nledger={}\nprice_table={}\nevent_log={}\norder_copy={}\nconfirmations={}\noffice_info={}\nskip_trial={}\nskip_lot={}\ncontest_names={}\ntip_line={}\nauto_heir={}\nslippage={}\nrival_traders={}\nlate_sinks={}\ncost_guard={}\nloan_summary={}\nreport_header={}\nmidi_music={}\nlook={}\nnetwork={}\nnet_port={}\nnet_upnp={}\nnet_last_join={}\n",
+            "fullscreen={}\ninteger_scale={}\nspeed={}\nautosave_years={}\nhistory={}\nundo={}\ntooltips={}\nshortcuts={}\nwarnings={}\nlang={}\nproduction_help={}\ndebt_mercy={}\nmore_workers={}\nseed_choice={}\nsell_all={}\nledger={}\nprice_table={}\nevent_log={}\norder_copy={}\nconfirmations={}\noffice_info={}\nskip_trial={}\nskip_lot={}\ncontest_names={}\ntip_line={}\nauto_heir={}\nslippage={}\nrival_traders={}\nlate_sinks={}\nauto_repair={}\nreactivate={}\ncost_guard={}\nloan_summary={}\nreport_header={}\nmidi_music={}\nlook={}\nnetwork={}\nnet_port={}\nnet_upnp={}\nnet_last_join={}\n",
             b(self.fullscreen),
             b(self.integer_scale),
             self.speed,
@@ -251,6 +257,8 @@ impl Prefs {
             b(self.slippage),
             b(self.rival_traders),
             b(self.late_sinks),
+            b(self.auto_repair),
+            b(self.reactivate),
             b(self.cost_guard),
             b(self.loan_summary),
             b(self.report_header),
@@ -272,7 +280,7 @@ impl Prefs {
 
     /// The sim's house rules from these options.
     pub fn house(&self) -> mad_sim::state::House {
-        mad_sim::state::House { debt_mercy: self.debt_mercy, max_workers: if self.more_workers { 255 } else { 40 }, auto_heir: self.auto_heir, slippage: self.slippage, rival_traders: self.rival_traders, late_sinks: self.late_sinks }
+        mad_sim::state::House { debt_mercy: self.debt_mercy, max_workers: if self.more_workers { 255 } else { 40 }, auto_heir: self.auto_heir, slippage: self.slippage, rival_traders: self.rival_traders, late_sinks: self.late_sinks, auto_repair: self.auto_repair, reactivate: self.reactivate }
     }
 }
 
@@ -283,11 +291,11 @@ mod tests {
     #[test]
     fn round_trip() {
         let dir = std::env::temp_dir().join(format!("mad-prefs-{}", std::process::id()));
-        let p = Prefs { speed: 3, autosave_years: 5, lang: Lang::En, shortcuts: true, debt_mercy: true, seed_choice: true, ledger: true, event_log: true, confirmations: true, office_info: true, skip_trial: true, skip_lot: true, contest_names: true, tip_line: true, auto_heir: true, slippage: true, rival_traders: true, late_sinks: true, cost_guard: true, loan_summary: true, report_header: true, midi_music: true, look: Look::Text, network: true, net_port: 17000, net_upnp: false, net_last_join: "192.168.2.10:17000".into(), ..Prefs::default() };
+        let p = Prefs { speed: 3, autosave_years: 5, lang: Lang::En, shortcuts: true, debt_mercy: true, seed_choice: true, ledger: true, event_log: true, confirmations: true, office_info: true, skip_trial: true, skip_lot: true, contest_names: true, tip_line: true, auto_heir: true, slippage: true, rival_traders: true, late_sinks: true, auto_repair: true, reactivate: true, cost_guard: true, loan_summary: true, report_header: true, midi_music: true, look: Look::Text, network: true, net_port: 17000, net_upnp: false, net_last_join: "192.168.2.10:17000".into(), ..Prefs::default() };
         p.save(&dir).unwrap();
         assert_eq!(Prefs::load(&dir), p);
         let h = p.house();
-        assert!(h.debt_mercy && h.auto_heir && h.slippage && h.rival_traders && h.late_sinks && h.max_workers == 40);
+        assert!(h.debt_mercy && h.auto_heir && h.slippage && h.rival_traders && h.late_sinks && h.auto_repair && h.reactivate && h.max_workers == 40);
         assert!(Prefs::default().house() == mad_sim::state::House::default());
         std::fs::remove_dir_all(&dir).ok();
         assert_eq!(Prefs::load(&dir), Prefs::default());

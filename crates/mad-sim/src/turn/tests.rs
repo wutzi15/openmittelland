@@ -384,3 +384,101 @@ fn rules76_s2_2_year_end_tribute_feast_default() {
     assert!(st.rng == r);
 }
 
+
+/// House rule `reactivate`: a confirmed (here executed) order that the turn-start refresh drops for want of goods
+/// is confirmed again, goods reserved, once it is feasible; off, it stays merely possible (rules-36 §6).
+#[test]
+fn house_reactivate_confirms_lapsed_order() {
+    for on in [false, true] {
+        let mut st = State::new_world(3);
+        st.house.reactivate = on;
+        let h = st.setup_human(&HumanSetup::test(2)).unwrap();
+        let b = st.props_of(h, KIND_BRANCH).next().unwrap();
+        let dest = (st.props[b].loc() + 1) % CITIES as u8;
+        st.props[b].set_stock(0, 10);
+        st.props[b].set_trans(0, 2);
+        st.props[b].set_order(0, transport_order(2, 20, 0, 1, 0, dest, ST_DONE));
+        st.year = 1600;
+        st.turn_start(h);
+        assert_eq!(st.props[b].order(0)[7], ST_IMPOSSIBLE);
+        st.props[b].set_stock(0, 30);
+        st.turn_start(h);
+        let want = if on { (ST_CONFIRMED, 10) } else { (ST_POSSIBLE, 30) };
+        assert_eq!((st.props[b].order(0)[7], st.props[b].stock(0)), want, "rule {on}");
+    }
+}
+
+/// House rule `reactivate`: a paused order (possible, never confirmed) that turns infeasible and feasible again
+/// stays paused; so does a lapsed order the player edited.
+#[test]
+fn house_reactivate_keeps_paused_order() {
+    let mut st = State::new_world(3);
+    st.house.reactivate = true;
+    let h = st.setup_human(&HumanSetup::test(2)).unwrap();
+    st.current = h as u8;
+    let b = st.props_of(h, KIND_BRANCH).next().unwrap();
+    let dest = (st.props[b].loc() + 1) % CITIES as u8;
+    st.props[b].set_stock(0, 10);
+    st.props[b].set_trans(0, 2);
+    st.props[b].set_order(0, transport_order(2, 20, 0, 1, 0, dest, ST_POSSIBLE));
+    st.props[b].set_order(1, transport_order(2, 20, 0, 1, 0, dest, ST_DONE));
+    st.year = 1600;
+    st.turn_start(h);
+    let s = |st: &State, k| st.props[b].order(k)[7];
+    assert_eq!((s(&st, 0), s(&st, 1)), (ST_IMPOSSIBLE, ST_IMPOSSIBLE));
+    st.phase = 1;
+    st.apply(Command::SetOrder { branch: b as u8, slot: 1, order: transport_order(2, 21, 0, 1, 0, dest, 0) }, &mut Auto);
+    st.props[b].set_stock(0, 50);
+    st.turn_start(h);
+    assert_eq!((s(&st, 0), s(&st, 1), st.props[b].stock(0)), (ST_POSSIBLE, ST_POSSIBLE, 50));
+}
+
+/// House rule `auto_repair`: at the turn end, damaged transporters (condition below 80) of a branch without a
+/// director go to repair at the manual price; off, nothing is repaired. With little cash only what it pays goes.
+#[test]
+fn house_auto_repair_at_turn_end() {
+    let setup = |on: bool| {
+        let mut st = game(5);
+        st.house.auto_repair = on;
+        let h = st.current as usize;
+        let b = st.props_of(h, KIND_BRANCH).next().unwrap();
+        for k in 0..4 {
+            st.props[b].set_order(k, [0; 8]);
+        }
+        st.props[b].set_trans(0, 5);
+        st.props[b].set_cond(0, 50);
+        st.props[b].set_trans(1, 2);
+        st.props[b].set_cond(1, 90);
+        (st, h, b)
+    };
+    for on in [false, true] {
+        let (mut st, h, b) = setup(on);
+        st.persons[h].set_cash_raw(1_000_000);
+        st.settlement(h, &mut Auto);
+        let want = if on { (0, 2) } else { (5, 2) };
+        assert_eq!((st.props[b].trans(0), st.props[b].trans(1)), want, "rule {on}");
+        assert_eq!(st.heap.all(11, h as u8, b as u8).len(), on as usize);
+    }
+    let (mut st, h, b) = setup(true);
+    let one = st.repair_cost(b, 0, 1);
+    assert!(one > 1);
+    st.persons[h].set_cash_raw(3 * one + one / 2);
+    st.auto_repair(h);
+    assert_eq!((st.props[b].trans(0), st.persons[h].cash()), (2, one / 2 + 3 * one - st.repair_cost(b, 0, 3)));
+}
+
+/// House rule `auto_repair` leaves a branch with a director alone (his own repair step runs on his budget).
+#[test]
+fn house_auto_repair_skips_director() {
+    let mut st = game(5);
+    st.house.auto_repair = true;
+    let h = st.current as usize;
+    let b = st.props_of(h, KIND_BRANCH).next().unwrap();
+    let d = (0..PERSONS).find(|&p| st.persons[p].used() && !st.persons[p].human()).unwrap();
+    st.props[b].set_director(d as u8);
+    st.props[b].set_trans(0, 5);
+    st.props[b].set_cond(0, 50);
+    st.persons[h].set_cash_raw(1_000_000);
+    st.auto_repair(h);
+    assert_eq!((st.props[b].trans(0), st.persons[h].cash()), (5, 1_000_000));
+}

@@ -219,6 +219,8 @@ pub(super) enum Pref {
     Slippage,
     RivalTraders,
     LateSinks,
+    AutoRepair,
+    Reactivate,
     CostGuard,
     LoanSummary,
     ReportHeader,

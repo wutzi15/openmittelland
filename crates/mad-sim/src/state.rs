@@ -381,6 +381,9 @@ pub struct State {
     pub replays: Vec<crate::fight::Replay>,
     /// House rules (modern options, ours only; off = the original's rules). Not saved: the app sets them.
     pub house: House,
+    /// House rule `reactivate`: (branch, slot, order with status 0) of each order a refresh found confirmed and
+    /// infeasible (`State::refresh_orders`). Not saved: a reload forgets them.
+    pub lapsed: Vec<(u8, u8, [u8; 8])>,
 }
 
 /// Optional rule changes; `House::default()` is the original game.
@@ -400,11 +403,17 @@ pub struct House {
     pub rival_traders: bool,
     /// `Command::Endow`: pay for a public building in a city (`State::endow_cost`).
     pub late_sinks: bool,
+    /// Turn end: damaged transporters at branches without a director are repaired as far as the cash goes
+    /// (`State::auto_repair`).
+    pub auto_repair: bool,
+    /// An order that lost its confirmation by becoming infeasible is confirmed again once feasible
+    /// (`State::refresh_orders`).
+    pub reactivate: bool,
 }
 
 impl Default for House {
     fn default() -> Self {
-        Self { debt_mercy: false, max_workers: 40, auto_heir: false, slippage: false, rival_traders: false, late_sinks: false }
+        Self { debt_mercy: false, max_workers: 40, auto_heir: false, slippage: false, rival_traders: false, late_sinks: false, auto_repair: false, reactivate: false }
     }
 }
 
@@ -437,6 +446,7 @@ impl State {
             szenario: vec![],
             replays: vec![],
             house: House::default(),
+            lapsed: vec![],
         }
         .seeded(seed)
     }

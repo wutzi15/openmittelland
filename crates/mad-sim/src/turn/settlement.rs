@@ -9,6 +9,13 @@ impl State {
         let hb = h as u8;
         // rules-37 §2: directors, prices, title award
         self.run_directors(h, 1);
+        // house rules: confirmed orders back first (they reserve their transporters), then the repairs
+        if self.house.reactivate {
+            self.reactivate_orders(h);
+        }
+        if self.house.auto_repair {
+            self.auto_repair(h);
+        }
         self.prices_update();
         ev.extend(self.title_award(h));
         // rules-07 §3a: troop pay and training come first, the cost joins the bill below

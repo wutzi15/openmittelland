@@ -13,16 +13,42 @@ impl State {
     /// 0x59640: run every director of human h. `flag` 0 at turn start, 1 at turn end.
     pub fn run_directors(&mut self, h: usize, flag: u8) {
         for b in self.props_of(h, KIND_BRANCH).collect::<Vec<_>>() {
-            let d = self.props[b].director();
-            if d == NONE || !self.persons[d as usize].used() {
+            if !self.has_director(b) {
                 continue;
             }
+            let d = self.props[b].director();
             let pay = self.persons[h].pay_directors() as i32;
             let base = self.props[b].budget();
             let r = self.ri(151 - pay) as u32;
             let fav = self.persons[d as usize].favour(h) as u32;
             let budget = (base.wrapping_mul(150 + r) / 150).wrapping_mul(600 - fav) / 500;
             self.director_ai(b, d as usize, budget as i64, flag);
+        }
+    }
+
+    /// Branch b has a director in office.
+    pub fn has_director(&self, b: usize) -> bool {
+        let d = self.props[b].director();
+        d != NONE && self.persons[d as usize].used()
+    }
+
+    /// House rule `auto_repair`: at h's turn end, every damaged transporter kind (condition below 80, as the
+    /// director's step 6) at a branch without a director goes to repair, as many as the cash pays at the manual
+    /// repair's price (`Command::RepairTransporters`).
+    pub fn auto_repair(&mut self, h: usize) {
+        for b in self.props_of(h, KIND_BRANCH).collect::<Vec<_>>() {
+            if self.has_director(b) {
+                continue;
+            }
+            for t in 0..TRANSPORTERS {
+                let (n, cond) = (self.props[b].trans(t), self.props[b].cond(t));
+                if n == 0 || cond >= 80 {
+                    continue;
+                }
+                let cash = self.persons[h].cash() as i64;
+                let n = (0..=n).rev().find(|&m| self.repair_cost(b, t, m) as i64 <= cash).unwrap_or(0);
+                self.repair_transporters(h, b as u8, t as u8, n);
+            }
         }
     }
 

@@ -6,7 +6,8 @@
 //!   playbot [first_seed] [seeds] [years] [threads] [strategy] [house]     defaults 1 50 150 8 63 0
 //!
 //! house bits (house rules, `State::house`): 1 auto_heir, 2 slippage, 4 rival_traders, 8 late_sinks (the bot then
-//! endows the cheapest of its cities whenever it holds four times the price and more than a million).
+//! endows the cheapest of its cities whenever it holds four times the price and more than a million), 16 auto_repair,
+//! 32 reactivate.
 //!
 //! strategy bits: 1 trade by ship, 2 offices and bribes, 4 residence and titles, 8 marriage, 16 more branches,
 //! 32 storage. `DBG=1` prints each turn's events (minus the noisy ones) to stderr.
@@ -260,7 +261,7 @@ fn play(seed: u32, years: u16, strat: u32, house: u32) -> Res {
     let setup = HumanSetup { name: "Bot".into(), gender: 0, religion: 0, colour: 0, hotkey: b'a', city: NONE, mission: Some(mission) };
     let mut st = State::new_game(seed, diff, &[setup]).unwrap();
     st.options = 0x00F; // tips, fate, adventures on
-    st.house = House { auto_heir: house & 1 != 0, slippage: house & 2 != 0, rival_traders: house & 4 != 0, late_sinks: house & 8 != 0, ..House::default() };
+    st.house = House { auto_heir: house & 1 != 0, slippage: house & 2 != 0, rival_traders: house & 4 != 0, late_sinks: house & 8 != 0, auto_repair: house & 16 != 0, reactivate: house & 32 != 0, ..House::default() };
     if std::env::var("LAWS").is_ok() { eprintln!("strictness {:?} laws {:?}", (0..3).map(|b| mad_sim::missions::strictness(&st.globals, b)).collect::<Vec<_>>(), (0..3).map(|b| (0..10).map(|i| st.globals.law(b, i)).collect::<Vec<_>>()).collect::<Vec<_>>()); }
     let mut res = Res { seed, mission, ..Default::default() };
     let mut bot = Bot { h: 0 };

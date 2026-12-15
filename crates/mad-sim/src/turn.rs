@@ -393,6 +393,9 @@ impl State {
                 }
             }
         }
+        if self.house.reactivate {
+            self.reactivate_orders(h);
+        }
         self.run_directors(h, 0);
         ev
     }

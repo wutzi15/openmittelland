@@ -293,6 +293,7 @@ impl State {
 
     fn edit_order(&mut self, branch: u8, slot: u8, mut order: [u8; 8]) {
         let (b, k) = (branch as usize, slot as usize);
+        self.forget_lapsed(b, k);
         // rules-36 §4, §6: an edit leaves the status to the redraw refresh: a confirmed order is reserved
         // again and stays confirmed while feasible, else drops to 0; any other order shows its feasibility
         let was = self.props[b].order(k)[7];
@@ -315,6 +316,7 @@ impl State {
 
     fn confirm_order(&mut self, branch: u8, slot: u8, on: bool) {
         let (b, k) = (branch as usize, slot as usize);
+        self.forget_lapsed(b, k);
         let mut o = self.props[b].order(k);
         if on && o[7] == ST_POSSIBLE && self.order_feasible(b, k) {
             self.reserve(b, k, true);
@@ -385,12 +387,16 @@ impl State {
         self.props[b].set_trans(t, left);
     }
 
-    fn repair_transporters(&mut self, h: usize, branch: u8, t: u8, n: u8) {
-        // rules-34 §4: one type-11 record per kind (counter 1), reused; the window bills page 1's kind
-        // t % 3 at its condition and price, also for page-2 kinds (rules-02 §6 quirk)
-        let b = branch as usize;
-        let (k, c) = (t as usize, self.props[b].loc() as usize);
-        let bill = k % 3;
+    /// Price of repairing `n` transporters of kind `t` at branch `b`: the window bills page 1's kind `t % 3` at its
+    /// condition and price (rules-02 §6 quirk).
+    pub(crate) fn repair_cost(&self, b: usize, t: usize, n: u8) -> i32 {
+        let (bill, c) = (t % 3, self.props[b].loc() as usize);
+        n as i32 * self.cities[c].tprice(bill) as i32 * (100 - self.props[b].cond(bill) as i32) / 100
+    }
+
+    pub(crate) fn repair_transporters(&mut self, h: usize, branch: u8, t: u8, n: u8) {
+        // rules-34 §4: one type-11 record per kind (counter 1), reused; billed by `repair_cost`
+        let (b, k) = (branch as usize, t as usize);
         let n = n.min(self.props[b].trans(k));
         if n > 0 {
             let rec = self.heap.all(11, h as u8, branch).into_iter().find(|&i| self.heap.recs[i][4] as usize == k && self.heap.recs[i][3] == 1).or_else(|| {
@@ -400,7 +406,7 @@ impl State {
                 Some(i)
             });
             if let Some(i) = rec {
-                let cost = n as i32 * self.cities[c].tprice(bill) as i32 * (100 - self.props[b].cond(bill) as i32) / 100;
+                let cost = self.repair_cost(b, k, n);
                 self.pay(h, cost);
                 self.heap.recs[i][5] = self.heap.recs[i][5].saturating_add(n);
                 let left = self.props[b].trans(k) - n;

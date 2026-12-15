@@ -553,6 +553,8 @@ impl Game {
                             Pref::Slippage => p.slippage ^= true,
                             Pref::RivalTraders => p.rival_traders ^= true,
                             Pref::LateSinks => p.late_sinks ^= true,
+                            Pref::AutoRepair => p.auto_repair ^= true,
+                            Pref::Reactivate => p.reactivate ^= true,
                             Pref::CostGuard => p.cost_guard ^= true,
                             Pref::LoanSummary => p.loan_summary ^= true,
                             Pref::ReportHeader => p.report_header ^= true,
